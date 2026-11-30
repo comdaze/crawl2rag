@@ -1,7 +1,12 @@
 """S3 key layout and document identity.
 
-raw/{site_id}/{slug}.md (+ .metadata.json)          written by collectors, S3-versioned
-kb/{site_id}/{slug}/v0001.md (+ .metadata.json)      written by `process`, KB data source
+raw/{site_id}/{slug}.md (+ .metadata.json)                  written by collectors, S3-versioned
+kb/{site_id}/{slug}/v0002.md (+ .metadata.json)              ONLY the live version; the KB data source
+archive/{site_id}/{slug}/v0001/document.md (+ .metadata.json) superseded and withdrawn versions
+
+kb/ never holds an old version, so a KB consumer that cannot filter on metadata
+(for example AWS Quick) still only sees current content. Moving a version out of kb/
+deletes it there, and the next incremental sync drops its chunks.
 
 `_base_name` is adapted from sample-crawl4ai-bedrock-knowledge-base
 (crawl4ai_bedrock_kb/crawl.py, MIT-0, Copyright Amazon.com, Inc. or its affiliates).
@@ -17,6 +22,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 RAW_PREFIX = "raw/"
 KB_PREFIX = "kb/"
+ARCHIVE_PREFIX = "archive/"
 STATE_PREFIX = "_state/"
 METADATA_SUFFIX = ".metadata.json"
 
@@ -56,6 +62,10 @@ def raw_key(site_id: str, url: str) -> str:
 
 def kb_key(key: str, version: int) -> str:
     return f"{KB_PREFIX}{key}/v{version:04d}.md"
+
+
+def archive_key(key: str, version: int) -> str:
+    return f"{ARCHIVE_PREFIX}{key}/v{version:04d}/document.md"
 
 
 def sidecar_key(md_key: str) -> str:

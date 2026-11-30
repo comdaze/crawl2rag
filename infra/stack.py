@@ -1,7 +1,7 @@
 """crawl2rag stack.
 
 EventBridge Scheduler -> scheduler Lambda -> SQS (sites, DLQ) -> submit Lambda
-  -> Firecrawl crawl (webhook) -> webhook Lambda (Function URL) -> S3 raw/
+  -> Firecrawl crawl (webhook) -> API Gateway HTTP API -> webhook Lambda -> S3 raw/
   -> or ECS RunTask (Crawl4AI on Fargate, optional) -> S3 raw/
 S3 raw/*.md event -> process Lambda -> DynamoDB versions + S3 kb/ + SNS
   -> SQS (ingest, debounced) -> ingest Lambda -> bedrock-agent StartIngestionJob
@@ -22,6 +22,8 @@ from aws_cdk import (
     Stack,
     TimeZone,
 )
+from aws_cdk import aws_apigatewayv2 as apigw
+from aws_cdk import aws_apigatewayv2_integrations as apigw_integrations
 from aws_cdk import aws_dynamodb as ddb
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ecs as ecs
@@ -144,11 +146,24 @@ class Crawl2RagStack(Stack):
         webhook_fn = fn("WebhookFn", "webhook", 30, {"FIRECRAWL_SECRET_ARN": secret.secret_arn})
         secret.grant_read(webhook_fn)
         bucket.grant_put(webhook_fn, "raw/*")
-        webhook_url = webhook_fn.add_function_url(auth_type=lambda_.FunctionUrlAuthType.NONE)
+        bucket.grant_read(webhook_fn, "raw/*")  # HeadObject for the change-tracking skip
+        # Public HTTPS endpoint for Firecrawl callbacks. An HTTP API is used instead of a
+        # Lambda Function URL: the Lambda permission is scoped to this API (not Principal *),
+        # which accounts that auto-remove public Lambda policies accept. The handler
+        # still rejects any request without a valid X-Firecrawl-Signature.
+        webhook_api = apigw.HttpApi(self, "WebhookApi", description="crawl2rag Firecrawl webhook")
+        webhook_api.add_routes(
+            path="/firecrawl", methods=[apigw.HttpMethod.POST],
+            integration=apigw_integrations.HttpLambdaIntegration("WebhookIntegration", webhook_fn),
+        )
+        stage = webhook_api.default_stage.node.default_child
+        stage.default_route_settings = apigw.CfnStage.RouteSettingsProperty(
+            throttling_burst_limit=50, throttling_rate_limit=20)
+        webhook_endpoint = f"{webhook_api.api_endpoint}/firecrawl"
 
         submit_fn = fn("SubmitFn", "submit", 120, {
             "FIRECRAWL_SECRET_ARN": secret.secret_arn,
-            "WEBHOOK_URL": webhook_url.url,
+            "WEBHOOK_URL": webhook_endpoint,
             "FIRECRAWL_EXTRACT": "true",
         })
         secret.grant_read(submit_fn)
@@ -162,7 +177,8 @@ class Crawl2RagStack(Stack):
             "INGEST_QUEUE_URL": ingest_queue.queue_url,
         }, dead_letter_queue=process_dlq, retry_attempts=2)
         bucket.grant_read(process_fn, "raw/*")
-        bucket.grant_read_write(process_fn, "kb/*")
+        bucket.grant_read_write(process_fn, "kb/*")  # includes DeleteObject: archive moves
+        bucket.grant_read_write(process_fn, "archive/*")
         table.grant_read_write_data(process_fn)
         topic.grant_publish(process_fn)
         ingest_queue.grant_send_messages(process_fn)
@@ -197,7 +213,7 @@ class Crawl2RagStack(Stack):
 
         CfnOutput(self, "BucketName", value=bucket.bucket_name)
         CfnOutput(self, "TableName", value=table.table_name)
-        CfnOutput(self, "WebhookUrl", value=webhook_url.url)
+        CfnOutput(self, "WebhookUrl", value=webhook_endpoint)
         CfnOutput(self, "FirecrawlSecretArn", value=secret.secret_arn)
         CfnOutput(self, "TopicArn", value=topic.topic_arn)
         CfnOutput(self, "SiteDLQUrl", value=site_dlq.queue_url)

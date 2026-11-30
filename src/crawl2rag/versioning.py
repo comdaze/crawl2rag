@@ -17,6 +17,8 @@ from typing import Any
 
 from boto3.dynamodb.conditions import Key
 
+from crawl2rag import layout
+
 
 class Status(StrEnum):
     DRAFT = "draft"
@@ -57,6 +59,7 @@ class VersionRecord:
     kb_key: str = ""
     supersedes: int | None = None
     superseded_by: int | None = None
+    archived_key: str | None = None  # set when the version moves out of kb/
 
     def to_item(self) -> dict[str, Any]:
         item = {k: v for k, v in asdict(self).items() if v is not None}
@@ -78,6 +81,7 @@ class VersionRecord:
             kb_key=item.get("kb_key", ""),
             supersedes=opt_int("supersedes"),
             superseded_by=opt_int("superseded_by"),
+            archived_key=item.get("archived_key"),
         )
 
 
@@ -186,8 +190,9 @@ class VersionStore:
                 }
             )
         for version, status in plan.retire:
-            update = "SET #s = :s"
-            values: dict[str, Any] = {":s": str(status), ":draft": "draft", ":current": "current"}
+            update = "SET #s = :s, archived_key = :loc"
+            values: dict[str, Any] = {":s": str(status), ":draft": "draft", ":current": "current",
+                                      ":loc": layout.archive_key(doc_key, version)}
             if new is not None and status is Status.SUPERSEDED:
                 update += ", superseded_by = :by"
                 values[":by"] = new.version

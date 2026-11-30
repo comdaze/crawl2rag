@@ -6,6 +6,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from botocore.exceptions import ClientError
+
 from crawl2rag import layout, sidecar
 from crawl2rag.collectors.base import Page
 from crawl2rag.config import Site
@@ -19,7 +21,9 @@ def raw_attributes(
     """Plain attributes for a raw sidecar. Later sources win: site < extracted < pipeline."""
     known = set(schema.get("properties", {}))
     attrs: dict[str, Any] = dict(site.static_metadata)
-    attrs.update({k: v for k, v in page.extracted.items() if k in known and v not in (None, "", [])})
+    pipeline_only = {k for k, spec in schema.get("properties", {}).items() if spec.get("x-source") == "pipeline"}
+    attrs.update({k: v for k, v in page.extracted.items()
+                  if k in known and k not in pipeline_only and v not in (None, "", [])})
     attrs.update(
         {
             "title": page.extracted.get("title") or page.title or page.url,
@@ -53,7 +57,10 @@ class RawWriter:
         if not layout.same_site(page.url, site.url):
             logger.warning("out-of-scope page %s for site %s, skipped", page.url, site.id)
             return None
-        if page.change_status == "same":
+        key = layout.raw_key(site.id, page.url)
+        # Firecrawl change tracking is per Firecrawl team, not per bucket: "same" only
+        # means Firecrawl saw it before. Skip it only if we already stored the page.
+        if page.change_status == "same" and self._exists(key):
             logger.info("unchanged per change tracking: %s", page.url)
             return None
         if page.change_status != "removed" and not page.markdown.strip():
@@ -62,7 +69,6 @@ class RawWriter:
 
         crawl_date = int(datetime.now(timezone.utc).strftime("%Y%m%d"))
         attrs = raw_attributes(site, page, self.schema, collector, job_id, crawl_date)
-        key = layout.raw_key(site.id, page.url)
         body = sidecar.dumps(sidecar.build_sidecar(attrs, self.schema))
         self.s3.put_object(
             Bucket=self.bucket,
@@ -77,3 +83,12 @@ class RawWriter:
             ContentType="text/markdown; charset=utf-8",
         )
         return key
+
+    def _exists(self, key: str) -> bool:
+        try:
+            self.s3.head_object(Bucket=self.bucket, Key=key)
+            return True
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
+                return False
+            raise

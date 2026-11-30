@@ -14,6 +14,7 @@ sites:
     category: regulation-guidance
     priority: P0
     collector: firecrawl
+    exclude_paths: [".*\\.xml$"]
     static_metadata:
       agency: ICH
       region: international
@@ -24,6 +25,7 @@ sites:
     category: regulation-guidance
     priority: P0
     collector: firecrawl
+    exclude_paths: [".*\\.xml$"]
     static_metadata:
       agency: FDA
       region: US

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from functools import lru_cache
 from typing import Any
 
@@ -41,8 +42,18 @@ def metadata_schema() -> dict[str, Any]:
     return load_metadata_schema(env("METADATA_SCHEMA"))
 
 
-@lru_cache(maxsize=1)
+_SECRET_TTL_SECONDS = 300
+_secret_cache: dict[str, Any] = {"value": None, "expires": 0.0}
+
+
 def firecrawl_secret() -> dict[str, str]:
-    """{"api_key": ..., "webhook_secret": ...} from Secrets Manager (cached per container)."""
-    raw = client("secretsmanager").get_secret_value(SecretId=env("FIRECRAWL_SECRET_ARN"))["SecretString"]
-    return json.loads(raw)
+    """{"api_key": ..., "webhook_secret": ...} from Secrets Manager.
+
+    Cached for 5 minutes per container, so a rotated or newly set secret is picked
+    up without a redeploy.
+    """
+    now = time.monotonic()
+    if _secret_cache["value"] is None or now >= _secret_cache["expires"]:
+        raw = client("secretsmanager").get_secret_value(SecretId=env("FIRECRAWL_SECRET_ARN"))["SecretString"]
+        _secret_cache.update(value=json.loads(raw), expires=now + _SECRET_TTL_SECONDS)
+    return _secret_cache["value"]

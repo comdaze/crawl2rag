@@ -1,27 +1,153 @@
 {
   "$comment": "Pharma example metadata schema. Same conventions as config/metadata_schema.example.json, plus document_type and substances.",
-  "x-prompt": "Extract metadata for a pharmaceutical regulatory, pharmacopoeia or technical document. Use only facts stated on the page and leave a field empty when it is not stated. 'Draft guidance', '征求意见稿' or 'for comment' means status=draft. A page that says the document was withdrawn or replaced means status=withdrawn or superseded. Dates as YYYY-MM-DD.",
+  "x-prompt": "Extract metadata for a pharmaceutical regulatory, pharmacopoeia or technical document. Use only facts stated on the page and leave a field empty when it is not stated. 'Draft guidance', '征求意见稿' or 'for comment' means doc_status=draft. A page that says the document was withdrawn or replaced means doc_status=withdrawn or superseded. Dates as YYYY-MM-DD.",
   "type": "object",
   "properties": {
-    "agency": {"type": "string", "description": "Issuing authority or organization, for example FDA, EMA, NMPA, ICH, USP", "x-source": "extract", "x-embed": true},
-    "region": {"type": "string", "description": "Jurisdiction, for example US, EU, CN, JP, international", "x-source": "extract"},
-    "title": {"type": "string", "description": "Document title", "x-source": "extract", "x-embed": true},
-    "doc_number": {"type": "string", "description": "Official identifier, for example ICH Q7, 21 CFR 211, FDA-2020-D-1234, a monograph number", "x-source": "extract", "x-embed": true},
-    "version": {"type": "string", "description": "Revision label, for example R2, Rev. 1, 2025 edition", "x-source": "extract"},
-    "status": {"type": "string", "enum": ["draft", "current", "withdrawn", "superseded"], "description": "Lifecycle status stated on the page", "x-source": "both"},
-    "document_type": {"type": "string", "enum": ["guidance", "regulation", "monograph", "general_chapter", "review_report", "product_label", "database_record", "application_note", "manual", "news", "other"], "description": "Kind of document", "x-source": "extract", "x-embed": true},
-    "publish_date": {"type": "string", "format": "date", "description": "Publication date", "x-source": "extract"},
-    "effective_date": {"type": "string", "format": "date", "description": "Effective or implementation date", "x-source": "extract"},
-    "supersedes": {"type": "string", "description": "Identifier or title of the document this one replaces", "x-source": "extract"},
-    "topics": {"type": "array", "items": {"type": "string"}, "description": "Up to 5 topics, for example GMP, data integrity, sterile manufacturing, stability, HPLC", "x-source": "extract", "x-embed": true},
-    "substances": {"type": "array", "items": {"type": "string"}, "description": "Up to 5 active substances or excipients the document is about", "x-source": "extract", "x-embed": true},
-    "source_url": {"type": "string", "x-source": "pipeline"},
-    "crawl_date": {"type": "string", "format": "date", "x-source": "pipeline"},
-    "content_hash": {"type": "string", "x-source": "pipeline"},
-    "access": {"type": "string", "enum": ["public", "licensed"], "x-source": "pipeline"},
-    "kb_version": {"type": "integer", "x-source": "pipeline"},
-    "site_id": {"type": "string", "x-source": "pipeline"},
-    "category": {"type": "string", "x-source": "pipeline"},
-    "priority": {"type": "string", "enum": ["P0", "P1", "P2"], "x-source": "pipeline"}
+    "agency": {
+      "type": "string",
+      "description": "Issuing authority or organization, for example FDA, EMA, NMPA, ICH, USP",
+      "x-source": "extract",
+      "x-embed": true
+    },
+    "region": {
+      "type": "string",
+      "description": "Jurisdiction, for example US, EU, CN, JP, international",
+      "x-source": "extract"
+    },
+    "title": {
+      "type": "string",
+      "description": "Document title",
+      "x-source": "extract",
+      "x-embed": true
+    },
+    "doc_number": {
+      "type": "string",
+      "description": "Official identifier, for example ICH Q7, 21 CFR 211, FDA-2020-D-1234, a monograph number",
+      "x-source": "extract",
+      "x-embed": true
+    },
+    "version": {
+      "type": "string",
+      "description": "Revision label, for example R2, Rev. 1, 2025 edition",
+      "x-source": "extract"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "current",
+        "withdrawn",
+        "superseded"
+      ],
+      "description": "Lifecycle status of this version, set by crawl2rag",
+      "x-source": "pipeline"
+    },
+    "doc_status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "final",
+        "withdrawn",
+        "superseded"
+      ],
+      "description": "Status the page states for the document (for example 'draft guidance' -> draft)",
+      "x-source": "extract"
+    },
+    "document_type": {
+      "type": "string",
+      "enum": [
+        "guidance",
+        "regulation",
+        "monograph",
+        "general_chapter",
+        "review_report",
+        "product_label",
+        "database_record",
+        "application_note",
+        "manual",
+        "news",
+        "other"
+      ],
+      "description": "Kind of document",
+      "x-source": "extract",
+      "x-embed": true
+    },
+    "publish_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Publication date",
+      "x-source": "extract"
+    },
+    "effective_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Effective or implementation date",
+      "x-source": "extract"
+    },
+    "supersedes": {
+      "type": "string",
+      "description": "Identifier or title of the document this one replaces",
+      "x-source": "extract"
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Up to 5 topics, for example GMP, data integrity, sterile manufacturing, stability, HPLC",
+      "x-source": "extract",
+      "x-embed": true
+    },
+    "substances": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Up to 5 active substances or excipients the document is about",
+      "x-source": "extract",
+      "x-embed": true
+    },
+    "source_url": {
+      "type": "string",
+      "x-source": "pipeline"
+    },
+    "crawl_date": {
+      "type": "string",
+      "format": "date",
+      "x-source": "pipeline"
+    },
+    "content_hash": {
+      "type": "string",
+      "x-source": "pipeline"
+    },
+    "access": {
+      "type": "string",
+      "enum": [
+        "public",
+        "licensed"
+      ],
+      "x-source": "pipeline"
+    },
+    "kb_version": {
+      "type": "integer",
+      "x-source": "pipeline"
+    },
+    "site_id": {
+      "type": "string",
+      "x-source": "pipeline"
+    },
+    "category": {
+      "type": "string",
+      "x-source": "pipeline"
+    },
+    "priority": {
+      "type": "string",
+      "enum": [
+        "P0",
+        "P1",
+        "P2"
+      ],
+      "x-source": "pipeline"
+    }
   }
 }

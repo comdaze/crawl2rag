@@ -2,10 +2,10 @@
 
 Ported from bedrock-web-kb-brightdata (src/web_kb/s3_loader.reconcile and
 scripts/7_reconcile.py, MIT-0, Copyright Amazon.com, Inc. or its affiliates).
-Changed: the diff is site-level against the versions table, and the default action
-is to mark documents `withdrawn` (filtered out at retrieval, history kept) rather
-than delete. `delete=True` also removes their kb/ objects so the next ingestion job
-drops the vectors. Page-level removals are handled by `process` when Firecrawl
+Changed: the diff is site-level against the versions table. `apply=True` marks
+documents `withdrawn` and moves them from kb/ to archive/, so the next ingestion job
+drops their chunks while S3 and DynamoDB keep the history. `delete=True` also deletes
+the archive copies. Page-level removals are handled by `process` when Firecrawl
 change tracking reports `removed`.
 
 Safety rules kept from the original: report-only by default, and refuse to run
@@ -53,8 +53,9 @@ def reconcile(sites: SiteList, store: VersionStore, s3: Any, bucket: str, apply:
         withdraw_doc(s3, bucket, record, store, sinks, reason="site removed from list")
         report.withdrawn.append(record.doc_key)
         if delete:
-            prefix = f"{layout.KB_PREFIX}{record.doc_key}/"
-            keys = [o["Key"] for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
+            keys = [o["Key"]
+                    for prefix in (f"{layout.KB_PREFIX}{record.doc_key}/", f"{layout.ARCHIVE_PREFIX}{record.doc_key}/")
+                    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
                     for o in page.get("Contents", [])]
             for start in range(0, len(keys), 1000):  # DeleteObjects takes at most 1000 keys
                 s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in keys[start:start + 1000]]})

@@ -4,8 +4,10 @@
     python scripts/dry_run.py [config/sites.example.yaml] [config/metadata_schema.example.json]
 
 Round 1: every routable site gets two fake pages -> v1 current.
-Round 2: page 0 of each site changes -> v2 current, v1 superseded; page 1 unchanged -> skipped.
-Round 3: the first site is dropped from the list -> reconcile withdraws its documents.
+Round 2: page 0 of each site changes -> v2 current in kb/, v1 superseded and moved to archive/;
+         page 1 unchanged -> skipped.
+Round 3: the first site is dropped from the list -> reconcile withdraws its documents (kb/ -> archive/).
+kb/ ends with exactly one live version per document.
 """
 
 import sys
@@ -78,8 +80,12 @@ def main() -> None:
         statuses = Counter(i["status"] for i in table.scan()["Items"])
         print(f"\nversions table: {dict(statuses)}")
         kb_keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=layout.KB_PREFIX)["Contents"])
+        archive = s3.list_objects_v2(Bucket=BUCKET, Prefix=layout.ARCHIVE_PREFIX).get("KeyCount", 0)
+        live = statuses.get("current", 0) + statuses.get("draft", 0)
+        assert len(kb_keys) == 2 * live, "kb/ must hold exactly one version per live document"
         sample = next(k for k in kb_keys if k.endswith(".metadata.json"))
-        print(f"kb/ objects: {len(kb_keys)}; sample sidecar {sample}:")
+        print(f"kb/ objects: {len(kb_keys)} (= {live} live docs x md+sidecar); archive/ objects: {archive}")
+        print(f"sample sidecar {sample}:")
         print("  " + s3.get_object(Bucket=BUCKET, Key=sample)["Body"].read().decode()[:600])
         pending = int(sqs.get_queue_attributes(QueueUrl=queue, AttributeNames=["ApproximateNumberOfMessages"])
                       ["Attributes"]["ApproximateNumberOfMessages"])

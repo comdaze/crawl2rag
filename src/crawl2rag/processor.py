@@ -6,7 +6,7 @@ Steps for raw/{doc_key}.md:
      bedrock-web-kb-brightdata s3_loader.put_documents, MIT-0, made per-document with
      a DynamoDB hash index)
   3. plan the version transition (versioning.plan_transition)
-  4. write kb/{doc_key}/vNNNN.md + sidecar, mark the old version's sidecar
+  4. write kb/{doc_key}/vNNNN.md + sidecar, move the old version to archive/
   5. commit to DynamoDB last (the commit point; a retry redoes 4 idempotently)
   6. publish status changes to SNS and nudge the debounced ingest queue
 """
@@ -56,21 +56,38 @@ def _get_json(s3: Any, bucket: str, key: str) -> dict[str, Any] | None:
         raise
 
 
-def set_status(s3: Any, bucket: str, kb_md_key: str, status: Status, superseded_by: int | None = None) -> None:
-    """Rewrite only the status fields of an existing KB sidecar."""
-    key = layout.sidecar_key(kb_md_key)
-    doc = _get_json(s3, bucket, key)
-    if doc is None:
-        logger.warning("missing KB sidecar %s", key)
-        return
+def _patch_status(doc: dict[str, Any], status: Status, superseded_by: int | None) -> None:
     attrs = doc.setdefault("metadataAttributes", {})
     attrs["status"] = {"value": {"type": "STRING", "stringValue": str(status)}, "includeForEmbedding": False}
     if superseded_by is not None:
-        attrs["superseded_by"] = {
-            "value": {"type": "NUMBER", "numberValue": superseded_by},
-            "includeForEmbedding": False,
-        }
-    s3.put_object(Bucket=bucket, Key=key, Body=sidecar.dumps(doc).encode("utf-8"), ContentType="application/json")
+        attrs["superseded_by"] = {"value": {"type": "NUMBER", "numberValue": superseded_by},
+                                  "includeForEmbedding": False}
+
+
+def archive_version(s3: Any, bucket: str, key: str, version: int, status: Status,
+                    superseded_by: int | None = None) -> str:
+    """Move one version from kb/ to archive/, updating its sidecar status. Idempotent.
+
+    Copy first, delete last: a retry after a crash finds the archive copy and only
+    finishes the delete. Deleting from kb/ is what removes the chunks on the next sync.
+    """
+    src, dst = layout.kb_key(key, version), layout.archive_key(key, version)
+    doc = _get_json(s3, bucket, layout.sidecar_key(src)) or _get_json(s3, bucket, layout.sidecar_key(dst))
+    if doc is None:
+        logger.warning("no sidecar for %s v%s in kb/ or archive/", key, version)
+        return dst
+    try:
+        s3.copy_object(Bucket=bucket, Key=dst, CopySource={"Bucket": bucket, "Key": src},
+                       ContentType="text/markdown; charset=utf-8", MetadataDirective="REPLACE")
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] not in ("NoSuchKey", "404"):
+            raise
+        logger.info("%s already moved", src)
+    _patch_status(doc, status, superseded_by)
+    s3.put_object(Bucket=bucket, Key=layout.sidecar_key(dst), Body=sidecar.dumps(doc).encode("utf-8"),
+                  ContentType="application/json")
+    s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": src}, {"Key": layout.sidecar_key(src)}]})
+    return dst
 
 
 def _notify(sinks: Sinks, record: VersionRecord, previous: str | None, attrs: dict[str, Any]) -> None:
@@ -116,7 +133,10 @@ def process_raw(
             return Outcome(key, "skip", f"exact duplicate of {duplicate_of}")
 
     latest = store.latest(key)
-    plan = plan_transition(latest, new_hash, change_status, attrs.get("status"))
+    # The lifecycle status is decided here, not by the LLM extractor: an overview page
+    # that lists draft guidances is not itself a draft. The extracted label is kept
+    # as the `doc_status` attribute for filtering.
+    plan = plan_transition(latest, new_hash, change_status)
     if plan.action is Action.SKIP:
         return Outcome(key, "skip", plan.reason)
     if plan.action is Action.WITHDRAW:
@@ -149,7 +169,7 @@ def process_raw(
     )
     s3.put_object(Bucket=bucket, Key=new.kb_key, Body=markdown.encode("utf-8"), ContentType="text/markdown; charset=utf-8")
     for version, status in plan.retire:
-        set_status(s3, bucket, latest.kb_key or layout.kb_key(key, version), status, new.version)
+        archive_version(s3, bucket, key, version, status, new.version)
 
     store.commit(plan, new, key)
 
@@ -165,7 +185,7 @@ def _withdraw(
     s3: Any, bucket: str, key: str, latest: VersionRecord, plan: Plan, store: VersionStore, sinks: Sinks,
     attrs: dict[str, Any],
 ) -> Outcome:
-    set_status(s3, bucket, latest.kb_key or layout.kb_key(key, latest.version), Status.WITHDRAWN)
+    archive_version(s3, bucket, key, latest.version, Status.WITHDRAWN)
     store.commit(plan, None, key)
     _notify(sinks, VersionRecord(**{**latest.__dict__, "status": Status.WITHDRAWN}), str(latest.status), attrs)
     _nudge_ingest(sinks, key)

@@ -84,3 +84,18 @@ def test_evaluate_hit_rate_and_mrr():
     assert seen_filters[0] == CURRENT_ONLY
     assert seen_filters[1] == {"andAll": [CURRENT_ONLY, CURRENT_ONLY]}
     assert "missed (1)" in report.render()
+
+
+def test_bedrock_retriever_uses_managed_search_by_default():
+    from crawl2rag.evaluate import bedrock_retriever
+    seen = {}
+
+    class FakeRuntime:
+        def retrieve(self, **kwargs):
+            seen.update(kwargs)
+            return {"retrievalResults": []}
+
+    bedrock_retriever("kb", FakeRuntime())("q", 3, CURRENT_ONLY)
+    assert seen["retrievalConfiguration"] == {"managedSearchConfiguration": {"numberOfResults": 3, "filter": CURRENT_ONLY}}
+    bedrock_retriever("kb", FakeRuntime(), managed=False)("q", 3, None)
+    assert "vectorSearchConfiguration" in seen["retrievalConfiguration"]

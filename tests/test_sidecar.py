@@ -38,7 +38,8 @@ def test_size_limit(schema):
 
 def test_extraction_schema_strips_pipeline_fields(schema):
     ext = sidecar.extraction_schema(schema)
-    assert "title" in ext["properties"] and "status" in ext["properties"]
+    assert "title" in ext["properties"] and "doc_status" in ext["properties"]
+    assert "status" not in ext["properties"]  # lifecycle status is pipeline-only
     assert "source_url" not in ext["properties"] and "content_hash" not in ext["properties"]
     assert not any(k.startswith("x-") for spec in ext["properties"].values() for k in spec)
 
@@ -55,3 +56,11 @@ def test_slug_is_stable_and_safe():
     a = layout.doc_slug("https://Example.com:443/Docs/../Docs/A b#frag")
     assert a == layout.doc_slug("https://example.com/Docs/A%20b")
     assert all(c.isalnum() or c in "-._" for c in a)
+
+
+def test_same_page_is_written_once(aws, schema, sites):
+    writer = RawWriter(aws["s3"], BUCKET, schema)
+    site = sites.get("example-docs")
+    page = Page(url="https://example.com/docs/a", markdown="# x", change_status="same")
+    assert writer.write(site, page, "test") is not None  # not stored yet: write it
+    assert writer.write(site, page, "test") is None  # stored and unchanged: skip

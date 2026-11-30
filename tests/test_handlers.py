@@ -42,3 +42,22 @@ def test_submit_reports_partial_batch_failures():
     out = submit.handler({"Records": records}, None, collector_factory=lambda kind: Flaky())
     # Only the failing site is retried; unknown and licensed sites are dropped, not retried.
     assert out == {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+
+
+def test_secret_cache_expires(monkeypatch):
+    calls = []
+
+    class FakeSM:
+        def get_secret_value(self, SecretId):
+            calls.append(SecretId)
+            return {"SecretString": json.dumps({"api_key": f"k{len(calls)}", "webhook_secret": "w"})}
+
+    monkeypatch.setenv("FIRECRAWL_SECRET_ARN", "secret-id")
+    monkeypatch.setattr(runtime, "client", lambda service: FakeSM())
+    runtime._secret_cache.update(value=None, expires=0.0)
+    clock = [1000.0]
+    monkeypatch.setattr(runtime.time, "monotonic", lambda: clock[0])
+    assert runtime.firecrawl_secret()["api_key"] == "k1"
+    assert runtime.firecrawl_secret()["api_key"] == "k1"  # cached
+    clock[0] += runtime._SECRET_TTL_SECONDS + 1
+    assert runtime.firecrawl_secret()["api_key"] == "k2"  # refreshed after the TTL

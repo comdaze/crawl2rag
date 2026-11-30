@@ -34,18 +34,24 @@ def test_in_sync(loaded, sites):
     assert reconcile(sites, loaded["store"], loaded["s3"], BUCKET).orphans == []
 
 
+def _keys(aws, prefix):
+    return [o["Key"] for o in aws["s3"].list_objects_v2(Bucket=BUCKET, Prefix=prefix).get("Contents", [])]
+
+
 def test_apply_withdraws(loaded, sites):
     report = reconcile(_without(sites, "example-news"), loaded["store"], loaded["s3"], BUCKET, apply=True)
     assert len(report.withdrawn) == 1
+    assert _keys(loaded, f"{layout.KB_PREFIX}example-news/") == []  # out of the KB
+    assert len(_keys(loaded, f"{layout.ARCHIVE_PREFIX}example-news/")) == 2  # history kept
     assert loaded["store"].latest(report.withdrawn[0]).status is Status.WITHDRAWN
     assert {r.doc_key.split("/")[0] for r in loaded["store"].live_versions()} == {"example-docs"}
 
 
 def test_delete_removes_kb_objects(loaded, sites):
     report = reconcile(_without(sites, "example-news"), loaded["store"], loaded["s3"], BUCKET, delete=True)
-    assert len(report.deleted_keys) == 2  # .md + sidecar
-    left = loaded["s3"].list_objects_v2(Bucket=BUCKET, Prefix=f"{layout.KB_PREFIX}example-news/")
-    assert left.get("KeyCount") == 0
+    assert len(report.deleted_keys) == 2  # archived .md + sidecar
+    assert _keys(loaded, f"{layout.KB_PREFIX}example-news/") == []
+    assert _keys(loaded, f"{layout.ARCHIVE_PREFIX}example-news/") == []
 
 
 def test_licensed_site_counts_as_removed(loaded, sites):

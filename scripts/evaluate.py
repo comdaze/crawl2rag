@@ -25,9 +25,10 @@ def main() -> None:
     p.add_argument("--k", type=int, default=5)
     p.add_argument("--current-only", action="store_true", help="filter status = current")
     p.add_argument("--min-hit-rate", type=float, default=None, help="exit 1 below this")
+    p.add_argument("--vector-kb", action="store_true", help="customer-managed (VECTOR) KB instead of managed")
     args = p.parse_args()
 
-    retrieve = bedrock_retriever(need("KB_ID"), boto3.client("bedrock-agent-runtime"))
+    retrieve = bedrock_retriever(need("KB_ID"), boto3.client("bedrock-agent-runtime"), managed=not args.vector_kb)
     report = evaluate(load_golden(args.golden), retrieve, args.k, args.current_only)
     print(report.render())
     if args.min_hit_rate is not None and report.hit_rate < args.min_hit_rate:

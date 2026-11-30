@@ -8,7 +8,7 @@ Steps, each skipped if it already exists:
   2. IAM service role trusted by bedrock.amazonaws.com (confused-deputy conditions),
      allowed only s3:ListBucket on the bucket and s3:GetObject on kb/*
   3. managed knowledge base (type MANAGED, managed embeddings), wait for ACTIVE
-  4. data source: managed S3 connector, inclusion prefix kb/, metadata files under kb/,
+  4. data source: managed S3 connector, inclusion prefix kb/, sidecars next to documents,
      wait for AVAILABLE
   5. write KB_ID / DATA_SOURCE_ID / KB_ARN to the git-ignored .env
 
@@ -114,7 +114,8 @@ def ensure_data_source(agent, kb_id: str, name: str, bucket: str, account: str) 
                 "type": "S3", "version": "1",
                 "connectionConfiguration": {"bucketName": bucket, "bucketOwnerAccountId": account},
                 "filterConfiguration": {"inclusionPrefixes": ["kb/"]},
-                "metadataFilesPrefix": "kb/",
+                # No metadataFilesPrefix: sidecars sit next to each document. Setting it to
+                # "kb/" made ingestion scan 0 metadata files (verified on a real sync).
             }},
         },
     )["dataSource"]

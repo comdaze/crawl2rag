@@ -40,15 +40,19 @@ def test_plan_removed_withdraws_and_reappears():
     assert back.action is Action.CREATE and back.new_version == 2 and back.retire == []
 
 
-def _write(aws, schema, site, markdown, url="https://example.com/docs/a", change="changed", hint=None):
-    page = Page(url=url, markdown=markdown, title="A", change_status=change,
-                extracted={"status": hint} if hint else {})
+def _write(aws, schema, site, markdown, url="https://example.com/docs/a", change="changed"):
+    page = Page(url=url, markdown=markdown, title="A", change_status=change)
     return RawWriter(aws["s3"], BUCKET, schema).write(site, page, "test")
 
 
-def _kb_status(aws, key):
+def _status(aws, key):
     doc = json.loads(aws["s3"].get_object(Bucket=BUCKET, Key=layout.sidecar_key(key))["Body"].read())
     return sidecar.read_sidecar(doc)["status"]
+
+
+def _kb_keys(aws):
+    resp = aws["s3"].list_objects_v2(Bucket=BUCKET, Prefix=layout.KB_PREFIX)
+    return sorted(o["Key"] for o in resp.get("Contents", []))
 
 
 def test_process_lifecycle(aws, schema, sites):
@@ -67,13 +71,31 @@ def test_process_lifecycle(aws, schema, sites):
     history = {r.version: r for r in store.history(first.doc_key)}
     assert history[1].status is Status.SUPERSEDED and history[1].superseded_by == 2
     assert history[2].status is Status.CURRENT and history[2].supersedes == 1
-    assert _kb_status(aws, layout.kb_key(first.doc_key, 1)) == "superseded"
-    assert _kb_status(aws, layout.kb_key(first.doc_key, 2)) == "current"
+    # kb/ holds only the live version; v1 moved to archive/ with its status updated
+    v2 = layout.kb_key(first.doc_key, 2)
+    assert _kb_keys(aws) == [v2, layout.sidecar_key(v2)]
+    assert _status(aws, v2) == "current"
+    assert _status(aws, layout.archive_key(first.doc_key, 1)) == "superseded"
+    assert history[1].archived_key == layout.archive_key(first.doc_key, 1)
+    archived = aws["s3"].get_object(Bucket=BUCKET, Key=layout.archive_key(first.doc_key, 1))["Body"].read()
+    assert archived == b"# A\n\nv1"
 
     gone = process_raw(aws["s3"], BUCKET, _write(aws, schema, site, "", change="removed"), store, schema)
     assert gone.action == "withdraw"
     assert store.latest(first.doc_key).status is Status.WITHDRAWN
-    assert _kb_status(aws, layout.kb_key(first.doc_key, 2)) == "withdrawn"
+    assert _kb_keys(aws) == []
+    assert _status(aws, layout.archive_key(first.doc_key, 2)) == "withdrawn"
+
+
+def test_archive_move_is_idempotent(aws, schema, sites):
+    from crawl2rag.processor import archive_version
+
+    site = sites.get("example-docs")
+    out = process_raw(aws["s3"], BUCKET, _write(aws, schema, site, "# A"), aws["store"], schema)
+    for _ in range(2):  # a retry after a crash must not fail
+        archive_version(aws["s3"], BUCKET, out.doc_key, 1, Status.SUPERSEDED, 2)
+    assert _kb_keys(aws) == []
+    assert _status(aws, layout.archive_key(out.doc_key, 1)) == "superseded"
 
 
 def test_process_skips_exact_duplicate_under_other_url(aws, schema, sites):
@@ -84,7 +106,13 @@ def test_process_skips_exact_duplicate_under_other_url(aws, schema, sites):
     assert dup.action == "skip" and dup.reason.startswith("exact duplicate of")
 
 
-def test_process_draft_from_extraction(aws, schema, sites):
+def test_extracted_draft_label_does_not_set_lifecycle(aws, schema, sites):
     site = sites.get("example-docs")
-    out = process_raw(aws["s3"], BUCKET, _write(aws, schema, site, "# Draft", hint="draft"), aws["store"], schema)
-    assert out.status == "draft"
+    page = Page(url="https://example.com/docs/d", markdown="# Draft", change_status="new",
+                extracted={"doc_status": "draft", "status": "draft"})
+    key = RawWriter(aws["s3"], BUCKET, schema).write(site, page, "test")
+    out = process_raw(aws["s3"], BUCKET, key, aws["store"], schema)
+    assert out.status == "current"
+    attrs = sidecar.read_sidecar(json.loads(aws["s3"].get_object(
+        Bucket=BUCKET, Key=layout.sidecar_key(layout.kb_key(out.doc_key, 1)))["Body"].read()))
+    assert attrs["doc_status"] == "draft" and attrs["status"] == "current"

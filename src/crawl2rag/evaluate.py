@@ -93,13 +93,18 @@ def evaluate(golden: list[dict[str, Any]], retrieve: Callable[[str, int, dict | 
     return EvalReport(results, k)
 
 
-def bedrock_retriever(kb_id: str, client: Any) -> Callable[[str, int, dict | None], list[dict]]:
+def search_config_key(managed: bool) -> str:
+    """Managed KBs reject vectorSearchConfiguration; they take managedSearchConfiguration."""
+    return "managedSearchConfiguration" if managed else "vectorSearchConfiguration"
+
+
+def bedrock_retriever(kb_id: str, client: Any, managed: bool = True) -> Callable[[str, int, dict | None], list[dict]]:
     def retrieve(question: str, k: int, flt: dict | None) -> list[dict]:
         config: dict[str, Any] = {"numberOfResults": k}
         if flt:
             config["filter"] = flt
         resp = client.retrieve(knowledgeBaseId=kb_id, retrievalQuery={"text": question},
-                               retrievalConfiguration={"vectorSearchConfiguration": config})
+                               retrievalConfiguration={search_config_key(managed): config})
         return resp["retrievalResults"]
 
     return retrieve
