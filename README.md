@@ -4,6 +4,10 @@
 
 流程：站点清单 → 采集器（Firecrawl SaaS 或自托管 Crawl4AI）→ S3（Markdown + Bedrock `.metadata.json` sidecar，原始文件开启版本控制）→ 版本/元数据处理 → Amazon Bedrock Knowledge Base（S3 数据源）→ 带元数据过滤的检索。
 
+## 演示视频
+
+[![crawl2rag 检索演示](docs/demo.gif)](https://github.com/comdaze/crawl2rag/releases/tag/demo-video-2026-11-30)
+
 ## 架构
 
 ![crawl2rag 架构图](docs/architecture.png)
@@ -15,7 +19,6 @@
 5. process 往 ingest 队列发消息；ingest Lambda 用 5 分钟批窗口合并后调用一次 `StartIngestionJob`，知识库增量同步 `kb/`。
 6. 使用方（应用、Agent 或 Amazon Quick）调用 Retrieve，并按元数据过滤。
 
-图标来自 [AWS Architecture Icons](https://aws.amazon.com/architecture/icons/)（2026-07-31 版）。改图时编辑 `scripts/draw_architecture.py` 里的布局，再运行它重新生成 `docs/architecture.svg` 和 `docs/architecture.png`。
 
 设计要点：
 
@@ -201,16 +204,6 @@ JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit L
 - Firecrawl 签名不含时间戳，理论上可以重放；写入是幂等的（确定性 key + 内容哈希），重放不会产生新版本。需要更严时可记录 `webhookId` 并拒绝重复。
 - 中国区 OpenSearch indexer 未实现。
 - 同一内容出现在两个 URL 时只做精确去重（哈希），不做近似去重。
-
-## 演示视频
-
-演示视频和字幕在 [Releases](https://github.com/comdaze/crawl2rag/releases) 里。生成脚本在 `demo/`：
-
-- `demo/search_ui/`：本地检索页面，按机构、类别、发布日期过滤，显示实际发出的 Retrieve 过滤条件。运行 `python demo/search_ui/server.py`，打开 http://127.0.0.1:8765 。
-- `demo/sites.yaml`：录制演示用的站点清单（冒烟测试的两个站点，加上 FDA、EMA、MHRA、WHO 的五个 GMP / 数据完整性页面）。
-- `demo/build.py`：用 Amazon Polly 合成旁白，按 `demo/storyboard.py` 渲染字幕和架构图动画，输出 MP4。检索画面播放的是 `demo/capture_search.py` 录下的真实 Retrieve 返回。
-
-这些脚本有自己的依赖，装在单独的环境里：`uv venv -p 3.12 demo/.venv && uv pip install --python demo/.venv/bin/python -r demo/requirements.txt`。渲染用本机的 Google Chrome，旁白需要能调用 Amazon Polly 的 AWS 凭证。
 
 ## 接入 AWS Quick
 

@@ -2,6 +2,7 @@
 """Build the crawl2rag demo video: Chinese narration, burned-in subtitles, animated architecture.
     demo/.venv/bin/python demo/build.py                     # full video
     demo/.venv/bin/python demo/build.py --frames 12,40.5    # preview stills only
+    demo/.venv/bin/python demo/build.py --gif               # docs/demo.gif from the rendered MP4
 Narration comes from Amazon Polly (neural voice Zhiyu) and is cached in demo/.cache/tts/, so only
 changed lines are synthesized again. Frames are rendered by headless Google Chrome through
 Playwright and encoded with the ffmpeg binary from imageio-ffmpeg. Outputs go to demo/out/.
@@ -32,6 +33,7 @@ from storyboard import FULL, SAY, SCENES, SEARCH  # noqa: E402
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 VOICE, SR = "Zhiyu", 24000
 W, H = 1920, 1080
+GIF, GIF_SCENE, GIF_WIDTH, GIF_FPS = ROOT / "docs" / "demo.gif", "search", 1280, 12
 BUILD_ORDER = ["sched", "fn_sched", "q_sites", "fn_submit", "firecrawl", "web", "fargate", "apigw",
                "fn_webhook", "raw", "fn_process", "kb", "archive", "ddb", "sns", "q_ingest", "fn_ingest",
                "secrets", "consumers", "quick", "app"]
@@ -349,15 +351,33 @@ def render(player: Path, times: list[float], fps: int, mp4: Path | None, wav: Pa
         browser.close()
 
 
+def make_gif(timeline: dict) -> None:
+    """Silent GIF of one scene for the README; the burned-in subtitles carry the narration."""
+    mp4 = OUT / "crawl2rag-demo.mp4"
+    if not mp4.exists():
+        sys.exit("render the video first: demo/.venv/bin/python demo/build.py")
+    sc = next(s for s in timeline["scenes"] if s["id"] == GIF_SCENE)
+    t0, t1 = sc["t0"], sc["t1"] - 0.3  # stop before the cross-fade into the next scene
+    graph = (f"fps={GIF_FPS},scale={GIF_WIDTH}:-1:flags=lanczos,split[a][b];"
+             "[a]palettegen=max_colors=160:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle")
+    subprocess.run([FF, "-v", "error", "-y", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", str(mp4),
+                    "-filter_complex", graph, str(GIF)], check=True)
+    print(f"wrote {GIF.relative_to(ROOT)} ({GIF.stat().st_size / 1e6:.1f} MB, {t1 - t0:.0f} s)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--profile", default="global", help="AWS profile for Amazon Polly")
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--frames", help="comma-separated times in seconds: write preview stills only")
+    ap.add_argument("--gif", action="store_true", help=f"write {GIF.relative_to(ROOT)} (the {GIF_SCENE} scene) "
+                    "from the rendered MP4, then stop")
     args = ap.parse_args()
 
     OUT.mkdir(exist_ok=True)
     timeline, pcm = build_timeline(args.profile)
+    if args.gif:
+        return make_gif(timeline)
     data = {"timeline": timeline, "svg": video_svg(icon_root()), "edges": resolve_edges(), **search_data(),
             "build": build_times(timeline), "terminal": dry_run_lines(),
             "icons": html_icons()}
