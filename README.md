@@ -6,28 +6,16 @@
 
 ## 架构
 
-```mermaid
-flowchart LR
-  subgraph Schedule
-    EB[EventBridge Scheduler<br/>每天一次] --> SCH[scheduler Lambda<br/>读站点清单，挑出到期站点]
-  end
-  SCH -->|每个站点一条消息| Q[(SQS sites<br/>+ DLQ)]
-  Q --> SUB[submit Lambda]
-  SUB -->|POST /v2/crawl + webhook| FC[Firecrawl SaaS]
-  SUB -->|ecs:RunTask（可选）| FG[Fargate: Crawl4AI]
-  SUB -.->|api 站点：stub| API[官方 API 适配器 TODO]
-  FC -->|crawl.page webhook<br/>X-Firecrawl-Signature| GW[API Gateway<br/>HTTP API] --> WH[webhook Lambda]
-  WH --> RAW[(S3 raw/<br/>md + sidecar，版本化)]
-  FG --> RAW
-  RAW -->|ObjectCreated *.md| PROC[process Lambda<br/>hash / 去重 / 版本迁移]
-  PROC --> DDB[(DynamoDB versions)]
-  PROC --> KB[(S3 kb/<br/>只有当前版本)]
-  PROC --> ARC[(S3 archive/<br/>历史版本)]
-  PROC --> SNS[SNS 状态变更]
-  PROC -->|去抖| IQ[(SQS ingest<br/>5 分钟批窗口)]
-  IQ --> ING[ingest Lambda] -->|StartIngestionJob| BKB[Bedrock KB<br/>S3 数据源 前缀 kb/]
-  BKB --> RET[Retrieve + 元数据过滤]
-```
+![crawl2rag 架构图](docs/architecture.png)
+
+1. EventBridge Scheduler 每天 02:00 调用 scheduler Lambda。它读取站点清单，挑出到期站点，每个站点往 sites 队列发一条消息（失败进 DLQ）。
+2. submit Lambda 按采集器路由：Firecrawl 站点调用 `/v2/crawl` 并带上 webhook（`max_depth: 0` 的站点走同步 `/v2/scrape`，结果直接写 `raw/`）；crawl4ai 站点用 `ecs:RunTask` 启动 Fargate 任务；`api` 站点目前是 stub。
+3. Firecrawl 把每个页面回推到 API Gateway HTTP API，webhook Lambda 校验 `X-Firecrawl-Signature` 后把 Markdown 和 sidecar 写入 `raw/`。Crawl4AI 任务直接写 `raw/`。
+4. `raw/` 下新的 `.md` 触发 process Lambda：按内容哈希去重并迁移版本，当前版本写入 `kb/`，旧版本移到 `archive/`，版本记录写 DynamoDB，状态变更发到 SNS。
+5. process 往 ingest 队列发消息；ingest Lambda 用 5 分钟批窗口合并后调用一次 `StartIngestionJob`，知识库增量同步 `kb/`。
+6. 使用方（应用、Agent 或 Amazon Quick）调用 Retrieve，并按元数据过滤。
+
+图标来自 [AWS Architecture Icons](https://aws.amazon.com/architecture/icons/)（2026-07-31 版）。改图时编辑 `scripts/draw_architecture.py` 里的布局，再运行它重新生成 `docs/architecture.svg` 和 `docs/architecture.png`。
 
 设计要点：
 
@@ -177,6 +165,7 @@ JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit L
 | `scripts/import_xlsx.py` | 从表格生成站点清单 |
 | `scripts/create_kb.py` | 幂等创建托管知识库、服务角色和 S3 数据源，ID 写入 `.env` |
 | `scripts/kb_info.py` | 打印知识库 ARN / ID / 数据源 ID / Region（接入 AWS Quick 用），只输出到终端 |
+| `scripts/draw_architecture.py [ICON_DIR]` | 用官方 AWS 架构图标重新生成架构图（SVG + PNG）；不给图标目录时自动下载固定版本，PNG 需要 Google Chrome |
 
 脚本从环境变量或被 git 忽略的 `.env` 读取配置（见 `.env.example`）。
 
