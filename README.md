@@ -96,8 +96,8 @@ npx aws-cdk@2 deploy \
    aws secretsmanager put-secret-value --secret-id <FirecrawlSecretArn> \
      --secret-string '{"api_key":"fc-...","webhook_secret":"..."}'
    ```
-2. 在 Bedrock 控制台创建知识库，S3 数据源指向输出的 `BucketName`，**inclusion prefix 设为 `kb/`**。PoC 不在 CDK 里创建 KB；分块策略在数据源创建后不能改，先用 `scripts/evaluate.py` 在小样本上验证。
-3. 用 KB ID 和数据源 ID 重新部署：`--parameters KnowledgeBaseId=ABCDEFGHIJ --parameters DataSourceId=KLMNOPQRST`。
+2. 创建 Bedrock 托管知识库（type `MANAGED`，托管 embedding）和 S3 数据源（托管连接器，inclusion prefix `kb/`，metadata 前缀 `kb/`）：`python scripts/create_kb.py`。脚本是幂等的，会把栈输出和 KB / 数据源 ID 写进被 git 忽略的 `.env`。PoC 不在 CDK 里创建 KB。
+3. 用 KB ID 和数据源 ID 重新部署：`set -a; . ./.env; set +a` 后加 `--parameters KnowledgeBaseId=$KB_ID --parameters DataSourceId=$DATA_SOURCE_ID`。
 4. 订阅 SNS `TopicArn`（可用消息属性 `status` / `priority` / `site_id` 过滤，例如只收 P0 的 `superseded`）。
 5. 手动触发一次（不等调度）：
    ```bash
@@ -105,7 +105,9 @@ npx aws-cdk@2 deploy \
      --payload '{"site_ids":["example-docs"],"force":true}' --cli-binary-format raw-in-base64-out out.json
    ```
 
-可选 CDK context：`enable_fargate=true`（Crawl4AI 采集器，默认新建只有公有子网、无 NAT 的 VPC；或 `vpc_id=vpc-...`）、`schedule_timezone`（默认 `Asia/Shanghai`，每天 02:00 运行）。
+冒烟测试：`-c sites_config=examples/smoke/sites.yaml -c schedule_enabled=false`（2 个公开页面，max_depth 1，每站最多 5 页，关闭每日调度，手动触发）。
+
+可选 CDK context：`schedule_enabled=false`（关闭每日调度）、`enable_fargate=true`（Crawl4AI 采集器，默认新建只有公有子网、无 NAT 的 VPC；或 `vpc_id=vpc-...`）、`schedule_timezone`（默认 `Asia/Shanghai`，每天 02:00 运行）。
 
 ### 3. 检索时按元数据过滤
 

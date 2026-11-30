@@ -185,6 +185,7 @@ class Crawl2RagStack(Stack):
         scheduler.Schedule(
             self, "DailySchedule",
             description="crawl2rag: queue sites that are due today",
+            enabled=str(ctx("schedule_enabled") or "true").lower() == "true",
             schedule=scheduler.ScheduleExpression.cron(
                 minute="0", hour="2", time_zone=TimeZone.of(ctx("schedule_timezone") or "Asia/Shanghai")),
             target=targets.LambdaInvoke(scheduler_fn, retry_attempts=2),
