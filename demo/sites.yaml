@@ -1,0 +1,84 @@
+# Site list for the demo video: the two smoke-test sites plus five public pages with real
+# GMP / data-integrity text, so retrieval in the search page has something to find.
+# Deploy with -c sites_config=demo/sites.yaml -c schedule_enabled=false and trigger the
+# scheduler with {"site_ids": [...], "force": true}.
+version: 1
+defaults:
+  max_depth: 0
+  limit: 1
+  schedule: monthly
+sites:
+  - id: ich-guidelines
+    name: ICH Guidelines
+    url: https://www.ich.org/page/ich-guidelines
+    category: regulation-guidance
+    priority: P0
+    collector: firecrawl
+    exclude_paths: [".*\\.xml$"]
+    max_depth: 1
+    limit: 5
+    static_metadata:
+      agency: ICH
+      region: international
+  - id: fda-data-integrity
+    name: FDA Data Integrity and Compliance With Drug CGMP
+    url: https://www.fda.gov/regulatory-information/search-fda-guidance-documents/data-integrity-and-compliance-drug-cgmp-questions-and-answers
+    category: regulation-guidance
+    priority: P0
+    collector: firecrawl
+    exclude_paths: [".*\\.xml$"]
+    max_depth: 1
+    limit: 5
+    static_metadata:
+      agency: FDA
+      region: US
+  - id: fda-data-integrity-guidance
+    name: FDA Data Integrity and Compliance With Drug CGMP Q&A (guidance PDF, Dec 2018)
+    url: https://www.fda.gov/media/119267/download
+    category: regulation-guidance
+    priority: P0
+    collector: firecrawl
+    static_metadata:
+      agency: FDA
+      region: US
+  - id: fda-cgmp-qa
+    name: FDA Q&A on CGMP Requirements
+    url: https://www.fda.gov/drugs/pharmaceutical-quality-resources/qa-cgmp-requirements
+    category: regulation-guidance
+    priority: P1
+    collector: firecrawl
+    include_paths:
+      - "drugs/pharmaceutical-quality-resources/qa-cgmp-requirements"
+      - "drugs/guidances-drugs/questions-and-answers-current-good-manufacturing-practice.*"
+    max_depth: 1
+    limit: 8
+    static_metadata:
+      agency: FDA
+      region: US
+  - id: ema-gmp-gdp-qa
+    name: EMA GMP and GDP Questions and Answers
+    url: https://www.ema.europa.eu/en/human-regulatory-overview/research-development/compliance-research-development/good-manufacturing-practice/guidance-good-manufacturing-practice-good-distribution-practice-questions-answers
+    category: regulation-guidance
+    priority: P0
+    collector: firecrawl
+    static_metadata:
+      agency: EMA
+      region: EU
+  - id: mhra-gmp-gdp
+    name: MHRA Good Manufacturing Practice and Good Distribution Practice
+    url: https://www.gov.uk/guidance/good-manufacturing-practice-and-good-distribution-practice
+    category: regulation-guidance
+    priority: P1
+    collector: firecrawl
+    static_metadata:
+      agency: MHRA
+      region: UK
+  - id: who-gmp-qa
+    name: WHO Medicines Good Manufacturing Practices Q&A
+    url: https://www.who.int/news-room/questions-and-answers/item/medicines-good-manufacturing-processes
+    category: regulation-guidance
+    priority: P2
+    collector: firecrawl
+    static_metadata:
+      agency: WHO
+      region: international

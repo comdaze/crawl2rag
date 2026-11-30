@@ -202,6 +202,16 @@ JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit L
 - 中国区 OpenSearch indexer 未实现。
 - 同一内容出现在两个 URL 时只做精确去重（哈希），不做近似去重。
 
+## 演示视频
+
+演示视频和字幕在 [Releases](https://github.com/comdaze/crawl2rag/releases) 里。生成脚本在 `demo/`：
+
+- `demo/search_ui/`：本地检索页面，按机构、类别、发布日期过滤，显示实际发出的 Retrieve 过滤条件。运行 `python demo/search_ui/server.py`，打开 http://127.0.0.1:8765 。
+- `demo/sites.yaml`：录制演示用的站点清单（冒烟测试的两个站点，加上 FDA、EMA、MHRA、WHO 的五个 GMP / 数据完整性页面）。
+- `demo/build.py`：用 Amazon Polly 合成旁白，按 `demo/storyboard.py` 渲染字幕和架构图动画，输出 MP4。检索画面播放的是 `demo/capture_search.py` 录下的真实 Retrieve 返回。
+
+这些脚本有自己的依赖，装在单独的环境里：`uv venv -p 3.12 demo/.venv && uv pip install --python demo/.venv/bin/python -r demo/requirements.txt`。渲染用本机的 Google Chrome，旁白需要能调用 Amazon Polly 的 AWS 凭证。
+
 ## 接入 AWS Quick
 
 见 [docs/quick-integration.md](docs/quick-integration.md)。用 `python scripts/kb_info.py` 取得知识库 ARN。
