@@ -8,16 +8,21 @@ drops their chunks while S3 and DynamoDB keep the history. `delete=True` also de
 the archive copies. Page-level removals are handled by `process` when Firecrawl
 change tracking reports `removed`.
 
+`apply_static_metadata` is the metadata counterpart: `process` skips pages whose text
+did not change, so an edit to a site's static_metadata reaches the current kb/ sidecars
+only through it.
+
 Safety rules kept from the original: report-only by default, and refuse to run
 against an empty site list, which would retire the whole corpus.
 """
 
 from __future__ import annotations
+import json
 
 from dataclasses import dataclass, field
 from typing import Any
 
-from crawl2rag import layout
+from crawl2rag import layout, sidecar
 from crawl2rag.config import Access, SiteList
 from crawl2rag.processor import Sinks, withdraw_doc
 from crawl2rag.versioning import VersionRecord, VersionStore
@@ -61,3 +66,38 @@ def reconcile(sites: SiteList, store: VersionStore, s3: Any, bucket: str, apply:
                 s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in keys[start:start + 1000]]})
             report.deleted_keys += keys
     return report
+
+
+@dataclass
+class MetadataChange:
+    sidecar_key: str
+    changes: dict[str, tuple[Any, Any]]  # attribute -> (old, new)
+
+
+def apply_static_metadata(sites: SiteList, s3: Any, bucket: str, schema: dict[str, Any],
+                          apply: bool = False) -> list[MetadataChange]:
+    """Set each site's static_metadata on the sidecars of its current kb/ versions.
+
+    Only the attributes named in static_metadata are touched; the rest of each sidecar is
+    kept as written by `process`. Report-only unless `apply`.
+    """
+    static = {s.id: s.static_metadata for s in sites.sites if s.static_metadata}
+    found: list[MetadataChange] = []
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=layout.KB_PREFIX):
+        for obj in page.get("Contents", []):
+            key = obj["Key"]
+            site_id = key[len(layout.KB_PREFIX):].split("/", 1)[0]
+            if not key.endswith(layout.METADATA_SUFFIX) or site_id not in static:
+                continue
+            doc = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+            current = sidecar.read_sidecar(doc)
+            changes = {k: (current.get(k), v) for k, v in static[site_id].items() if current.get(k) != v}
+            if not changes:
+                continue
+            found.append(MetadataChange(key, changes))
+            if apply:
+                typed = sidecar.build_sidecar({k: new for k, (_, new) in changes.items()}, schema)
+                doc.setdefault("metadataAttributes", {}).update(typed["metadataAttributes"])
+                s3.put_object(Bucket=bucket, Key=key, Body=sidecar.dumps(doc).encode("utf-8"),
+                              ContentType="application/json")
+    return found

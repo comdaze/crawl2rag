@@ -1,9 +1,11 @@
+import json
 import pytest
 
 from crawl2rag import layout
 from crawl2rag.collectors.base import Page
 from crawl2rag.processor import process_raw
-from crawl2rag.reconcile import reconcile
+from crawl2rag import sidecar
+from crawl2rag.reconcile import apply_static_metadata, reconcile
 from crawl2rag.storage import RawWriter
 from crawl2rag.versioning import Status
 from tests.conftest import BUCKET
@@ -64,3 +66,24 @@ def test_licensed_site_counts_as_removed(loaded, sites):
 def test_refuses_empty_list(loaded, sites):
     with pytest.raises(ValueError, match="empty"):
         reconcile(sites.model_copy(update={"sites": []}), loaded["store"], loaded["s3"], BUCKET, apply=True)
+
+
+def _kb_attrs(aws, site_id):
+    key = next(k for k in _keys(aws, f"{layout.KB_PREFIX}{site_id}/") if k.endswith(layout.METADATA_SUFFIX))
+    return key, sidecar.read_sidecar(json.loads(aws["s3"].get_object(Bucket=BUCKET, Key=key)["Body"].read()))
+
+
+def test_apply_static_metadata(loaded, sites, schema):
+    site = sites.get("example-docs")
+    edited = site.model_copy(update={"static_metadata": {**site.static_metadata, "agency": "Example Agency"}})
+    changed = sites.model_copy(update={"sites": [edited if s.id == site.id else s for s in sites.sites]})
+    key, before = _kb_attrs(loaded, site.id)
+
+    report = apply_static_metadata(changed, loaded["s3"], BUCKET, schema)
+    assert [(c.sidecar_key, c.changes) for c in report] == [(key, {"agency": (before["agency"], "Example Agency")})]
+    assert _kb_attrs(loaded, site.id)[1] == before  # report only
+
+    apply_static_metadata(changed, loaded["s3"], BUCKET, schema, apply=True)
+    after = _kb_attrs(loaded, site.id)[1]
+    assert after == {**before, "agency": "Example Agency"}  # nothing else changed
+    assert apply_static_metadata(changed, loaded["s3"], BUCKET, schema) == []  # now in sync

@@ -18,12 +18,15 @@ logger = logging.getLogger(__name__)
 def raw_attributes(
     site: Site, page: Page, schema: dict[str, Any], collector: str, job_id: str | None, crawl_date: int
 ) -> dict[str, Any]:
-    """Plain attributes for a raw sidecar. Later sources win: site < extracted < pipeline."""
+    """Plain attributes for a raw sidecar. Later sources win: extracted < site < pipeline.
+    The site list's static_metadata is curated, so it overrides what the LLM extracted:
+    one site keeps one spelling of a value (agency: FDA) and filters on it stay exact.
+    """
     known = set(schema.get("properties", {}))
-    attrs: dict[str, Any] = dict(site.static_metadata)
     pipeline_only = {k for k, spec in schema.get("properties", {}).items() if spec.get("x-source") == "pipeline"}
-    attrs.update({k: v for k, v in page.extracted.items()
-                  if k in known and k not in pipeline_only and v not in (None, "", [])})
+    attrs: dict[str, Any] = {k: v for k, v in page.extracted.items()
+                             if k in known and k not in pipeline_only and v not in (None, "", [])}
+    attrs.update(site.static_metadata)
     attrs.update(
         {
             "title": page.extracted.get("title") or page.title or page.url,

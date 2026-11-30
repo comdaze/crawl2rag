@@ -64,3 +64,13 @@ def test_same_page_is_written_once(aws, schema, sites):
     page = Page(url="https://example.com/docs/a", markdown="# x", change_status="same")
     assert writer.write(site, page, "test") is not None  # not stored yet: write it
     assert writer.write(site, page, "test") is None  # stored and unchanged: skip
+
+
+def test_static_metadata_overrides_extracted(aws, schema, sites):
+    site = sites.get("example-docs")  # static_metadata: agency Example Org, region global
+    page = Page(url="https://example.com/docs/b", markdown="# x",
+                extracted={"agency": "Example Organization, Inc.", "title": "B"})
+    key = RawWriter(aws["s3"], BUCKET, schema).write(site, page, "test")
+    attrs = sidecar.read_sidecar(json.loads(aws["s3"].get_object(Bucket=BUCKET, Key=f"{key}.metadata.json")["Body"].read()))
+    assert attrs["agency"] == "Example Org"  # the site list wins
+    assert attrs["title"] == "B"  # fields the site list does not set still come from extraction

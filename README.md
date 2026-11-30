@@ -152,6 +152,8 @@ rt.retrieve(
 - `x-source`：`extract`（交给 Firecrawl JSON 抽取）、`pipeline`（流水线填写：`source_url`、`crawl_date`、`content_hash`、`access` 等）、`both`（`status`：抽取结果作为提示，例如页面写着 draft guidance 就生成 `draft` 版本，最终值由流水线决定）。
 - `x-embed: true`：设置 `includeForEmbedding`，把值加入向量文本（适合 title、agency、topics）。
 
+同名字段的取值优先级：LLM 抽取结果 < 站点清单的 `static_metadata` < 流水线字段。站点清单里写了 `agency: FDA`，抽取结果再怎么写机构全称，sidecar 里都是 `FDA`，按机构过滤才不会漏。`process` 会跳过正文没变的页面，所以改了 `static_metadata` 之后，运行 `python scripts/apply_static_metadata.py SITES --apply` 更新现有文档，再运行 `scripts/sync.py`。
+
 JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit Lambda 的 `FIRECRAWL_EXTRACT` 设为 `false`。
 
 ## 脚本
@@ -165,6 +167,7 @@ JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit L
 | `scripts/import_xlsx.py` | 从表格生成站点清单 |
 | `scripts/create_kb.py` | 幂等创建托管知识库、服务角色和 S3 数据源，ID 写入 `.env` |
 | `scripts/kb_info.py` | 打印知识库 ARN / ID / 数据源 ID / Region（接入 AWS Quick 用），只输出到终端 |
+| `scripts/apply_static_metadata.py SITES [--apply]` | 把站点清单的 `static_metadata` 写回当前版本的 kb/ sidecar（正文没变的文档不会重新处理）。默认只报告，有差异时 exit 1 |
 | `scripts/draw_architecture.py [ICON_DIR]` | 用官方 AWS 架构图标重新生成架构图（SVG + PNG）；不给图标目录时自动下载固定版本，PNG 需要 Google Chrome |
 
 脚本从环境变量或被 git 忽略的 `.env` 读取配置（见 `.env.example`）。
