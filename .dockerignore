@@ -1,0 +1,7 @@
+.venv
+.git
+cdk.out
+tests
+.env
+*.xlsx
+**/__pycache__

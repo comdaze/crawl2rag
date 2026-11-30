@@ -1,0 +1,69 @@
+# crawl2rag site list. Validated by crawl2rag.config.SiteList (pydantic).
+#
+# Per site:
+#   id            lowercase slug, unique
+#   name, url     display name and seed URL
+#   category      free text, copied into every document's metadata
+#   priority      P0 | P1 | P2
+#   collector     firecrawl | crawl4ai | api
+#   include_paths / exclude_paths   regexes searched in the URL path, Firecrawl style:
+#                 "blog/.*" (RE2 syntax, no look-around). Firecrawl also checks the seed URL.
+#   max_depth     link depth from the seed (0 = this page only, scraped synchronously)
+#   limit         max pages per crawl
+#   schedule      daily | weekly | monthly (weekly/monthly are spread by a hash of the id)
+#   region_group  global | cn (cn must use crawl4ai or api)
+#   access        public | licensed (licensed sites are never crawled)
+#   static_metadata  fixed attributes added to every document from this site
+version: 1
+defaults:
+  max_depth: 2
+  limit: 200
+  schedule: weekly
+
+sites:
+  - id: example-docs
+    name: Example Docs
+    url: https://example.com/docs/
+    category: documentation
+    priority: P0
+    collector: firecrawl
+    include_paths: ["docs/.*"]
+    exclude_paths: ["docs/archive/.*"]
+    max_depth: 3
+    schedule: daily
+    static_metadata:
+      agency: Example Org
+      region: global
+
+  - id: example-news
+    name: Example News
+    url: https://example.com/news/
+    category: news
+    priority: P1
+    collector: firecrawl
+    schedule: weekly
+
+  - id: example-cn
+    name: Example CN Portal
+    url: https://example.cn/
+    category: regulations
+    priority: P1
+    collector: crawl4ai
+    region_group: cn
+    schedule: monthly
+
+  - id: example-api
+    name: Example Open Data API
+    url: https://api.example.com/
+    category: database
+    priority: P2
+    collector: api
+    schedule: monthly
+
+  - id: example-paywalled
+    name: Example Standards (subscription)
+    url: https://standards.example.com/
+    category: standards
+    priority: P2
+    collector: firecrawl
+    access: licensed

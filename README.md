@@ -1,0 +1,207 @@
+# crawl2rag
+
+把一组网站变成 AWS 上**带版本管理的 RAG 知识库**的通用流水线。所有行为由配置驱动（站点清单 + 元数据 schema），不绑定任何行业；`examples/pharma/` 只是第一个示例配置。
+
+流程：站点清单 → 采集器（Firecrawl SaaS 或自托管 Crawl4AI）→ S3（Markdown + Bedrock `.metadata.json` sidecar，原始文件开启版本控制）→ 版本/元数据处理 → Amazon Bedrock Knowledge Base（S3 数据源）→ 带元数据过滤的检索。
+
+## 架构
+
+```mermaid
+flowchart LR
+  subgraph Schedule
+    EB[EventBridge Scheduler<br/>每天一次] --> SCH[scheduler Lambda<br/>读站点清单，挑出到期站点]
+  end
+  SCH -->|每个站点一条消息| Q[(SQS sites<br/>+ DLQ)]
+  Q --> SUB[submit Lambda]
+  SUB -->|POST /v2/crawl + webhook| FC[Firecrawl SaaS]
+  SUB -->|ecs:RunTask（可选）| FG[Fargate: Crawl4AI]
+  SUB -.->|api 站点：stub| API[官方 API 适配器 TODO]
+  FC -->|crawl.page webhook<br/>X-Firecrawl-Signature| WH[webhook Lambda<br/>Function URL]
+  WH --> RAW[(S3 raw/<br/>md + sidecar，版本化)]
+  FG --> RAW
+  RAW -->|ObjectCreated *.md| PROC[process Lambda<br/>hash / 去重 / 版本迁移]
+  PROC --> DDB[(DynamoDB versions)]
+  PROC --> KB[(S3 kb/<br/>vNNNN.md + sidecar)]
+  PROC --> SNS[SNS 状态变更]
+  PROC -->|去抖| IQ[(SQS ingest<br/>5 分钟批窗口)]
+  IQ --> ING[ingest Lambda] -->|StartIngestionJob| BKB[Bedrock KB<br/>S3 数据源 前缀 kb/]
+  BKB --> RET[Retrieve + 元数据过滤]
+```
+
+设计要点：
+
+- **Lambda 都是短任务**，从不在 Lambda 里轮询爬取进度（15 分钟上限）。Firecrawl 通过 webhook 逐页回推；Crawl4AI 和大批量回填跑在 Fargate 上。
+- **只有内容变化才会重新 embedding**。webhook 先按 Firecrawl `changeTracking` 跳过 `same` 页面；`process` 再按归一化文本的 SHA-256 与当前版本比较，未变化直接跳过。
+- **版本模型**：DynamoDB `versions` 表（`doc_key` + `version`），状态为 `draft | current | withdrawn | superseded`，带 `supersedes` / `superseded_by`。旧版本保留在 KB 中，sidecar 里的 `status` 改为 `superseded`，检索时用 `status = current` 过滤即可只看现行版本，需要时也能查历史版本。
+- **提交顺序**：先写 S3（kb 文档、sidecar、旧版本状态），最后写 DynamoDB 事务（带条件）。中途失败重试时会幂等地重做。
+- **摄取去抖**：每个变更只往 ingest 队列发一条小消息；ingest Lambda 用 5 分钟批窗口合并，一次爬取只触发一次 `StartIngestionJob`。已有任务在跑时整批失败，等可见性超时后重试。
+
+## 采集器路由
+
+| 条件（按顺序判断） | 采集器 | 说明 |
+|---|---|---|
+| `access: licensed` | 不采集 | 需登录或付费的内容（如药典订阅库）。如有授权，走授权数据源导入 |
+| `region_group: cn` | `crawl4ai`（或 `api`） | Firecrawl SaaS 在境外，配置校验会拒绝 `cn + firecrawl` |
+| `collector: api` | 官方 API 适配器 | **目前是 stub**，返回 `skipped`，不会进 DLQ |
+| `collector: crawl4ai` | Fargate 上的 Crawl4AI | 需 `-c enable_fargate=true`，否则返回 `skipped` |
+| `collector: firecrawl`，`max_depth: 0` | Firecrawl `/v2/scrape`（同步） | 单页站点，不走 webhook |
+| `collector: firecrawl` | Firecrawl `/v2/crawl` + webhook | 默认路径 |
+
+Firecrawl 请求参数（已对照 docs.firecrawl.dev v2 核实）：`includePaths` / `excludePaths`（对 URL path 的 RE2 正则，不支持 look-around）、`maxDiscoveryDepth`、`limit`、`sitemap: include`、`webhook {url, metadata{site_id, run_id}, events[started, page, completed]}`、`scrapeOptions.formats = [markdown, changeTracking, json(schema, prompt)]`。webhook 签名为 `X-Firecrawl-Signature: sha256=<对原始 body 的 HMAC-SHA256>`，用 `hmac.compare_digest` 校验。
+
+## S3 布局
+
+```
+raw/{site_id}/{slug}.md                    采集结果（webhook / Crawl4AI 写入），S3 版本化保留历史
+raw/{site_id}/{slug}.md.metadata.json
+kb/{site_id}/{slug}/v0001.md               process 写入；Bedrock KB 数据源只包含 kb/ 前缀
+kb/{site_id}/{slug}/v0001.md.metadata.json
+```
+
+sidecar 使用 Bedrock 的类型化格式（`{"metadataAttributes": {"k": {"value": {"type": "STRING", "stringValue": "..."}, "includeForEmbedding": false}}}`），单个文件上限 10 KB。日期字段存成 `NUMBER`（YYYYMMDD），可以做范围过滤。
+
+## 快速开始
+
+### 1. 本地 dry run（不需要 AWS 账号）
+
+用假采集器 + moto 内存 AWS 跑完整流程：第一轮全部生成 v1，第二轮修改一页生成 v2 并把 v1 标为 superseded，第三轮从清单删除一个站点并由 reconcile 标为 withdrawn。
+
+```bash
+cd crawl2rag
+uv venv -p 3.12 --seed .venv && source .venv/bin/activate   # 或 python3.12 -m venv .venv
+pip install -e ".[dev,cdk]"
+python scripts/dry_run.py                                    # 默认 config/sites.example.yaml
+python scripts/dry_run.py examples/pharma/sites.yaml examples/pharma/metadata_schema.json
+pytest -q
+```
+
+### 2. 部署到 AWS
+
+前提：Node.js（用 `npx aws-cdk`）、已配置的 AWS 凭证、已 bootstrap 的账号/区域。打包 Lambda 时默认用本机 pip 交叉安装 arm64 wheel，不需要 Docker；开启 Fargate 时构建镜像需要 Docker。
+
+```bash
+export CDK_DEFAULT_ACCOUNT=123456789012 CDK_DEFAULT_REGION=us-east-1
+npx aws-cdk@2 bootstrap
+npx aws-cdk@2 synth
+npx aws-cdk@2 deploy \
+  -c sites_config=examples/pharma/sites.yaml \
+  -c metadata_schema=examples/pharma/metadata_schema.json \
+  --parameters KnowledgeBaseId=NONE --parameters DataSourceId=NONE
+```
+
+部署后：
+
+1. 写入 Firecrawl 密钥（Firecrawl 控制台 Advanced 页的 webhook secret）：
+   ```bash
+   aws secretsmanager put-secret-value --secret-id <FirecrawlSecretArn> \
+     --secret-string '{"api_key":"fc-...","webhook_secret":"..."}'
+   ```
+2. 在 Bedrock 控制台创建知识库，S3 数据源指向输出的 `BucketName`，**inclusion prefix 设为 `kb/`**。PoC 不在 CDK 里创建 KB；分块策略在数据源创建后不能改，先用 `scripts/evaluate.py` 在小样本上验证。
+3. 用 KB ID 和数据源 ID 重新部署：`--parameters KnowledgeBaseId=ABCDEFGHIJ --parameters DataSourceId=KLMNOPQRST`。
+4. 订阅 SNS `TopicArn`（可用消息属性 `status` / `priority` / `site_id` 过滤，例如只收 P0 的 `superseded`）。
+5. 手动触发一次（不等调度）：
+   ```bash
+   aws lambda invoke --function-name <SchedulerFunctionName> \
+     --payload '{"site_ids":["example-docs"],"force":true}' --cli-binary-format raw-in-base64-out out.json
+   ```
+
+可选 CDK context：`enable_fargate=true`（Crawl4AI 采集器，默认新建只有公有子网、无 NAT 的 VPC；或 `vpc_id=vpc-...`）、`schedule_timezone`（默认 `Asia/Shanghai`，每天 02:00 运行）。
+
+### 3. 检索时按元数据过滤
+
+```python
+import boto3
+rt = boto3.client("bedrock-agent-runtime")
+rt.retrieve(
+    knowledgeBaseId="ABCDEFGHIJ",
+    retrievalQuery={"text": "What are the data integrity expectations for audit trails?"},
+    retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": 5, "filter": {"andAll": [
+        {"equals": {"key": "status", "value": "current"}},
+        {"greaterThanOrEquals": {"key": "publish_date", "value": 20230101}},
+        {"in": {"key": "category", "value": ["regulation-guidance", "pharmacopoeia"]}},
+    ]}}},
+)
+```
+
+## 添加站点
+
+1. 在站点清单（如 `config/sites.yaml`）加一项：
+
+   ```yaml
+   - id: example-guidance          # 小写字母/数字/-，唯一
+     name: Example Guidance
+     url: https://example.com/guidance/
+     category: regulation-guidance
+     priority: P0                  # P0 | P1 | P2
+     collector: firecrawl          # firecrawl | crawl4ai | api
+     include_paths: ["guidance/.*"]
+     exclude_paths: ["guidance/archive/.*"]
+     max_depth: 2
+     limit: 300
+     schedule: weekly              # daily | weekly | monthly
+     region_group: global          # global | cn
+     access: public                # public | licensed
+     static_metadata: {agency: Example Agency, region: US}
+   ```
+2. 本地校验：`python -c "from crawl2rag.config import load_sites; load_sites('config/sites.yaml')"`（`cdk synth` 也会先校验，配置错误不会部署）。
+3. `npx aws-cdk@2 deploy -c sites_config=config/sites.yaml`。站点清单打包在 Lambda 里，改清单需要重新部署。
+4. 删除站点后运行 `python scripts/reconcile.py config/sites.yaml --apply`，把该站点的文档标为 `withdrawn`。
+
+从表格批量生成：`python scripts/import_xlsx.py SITES.xlsx examples/pharma/import_rules.yaml -o config/sites.yaml`（规则文件定义 sheet、列名、API / 中国区 / 授权站点列表）。
+
+调度说明：调度器每天运行一次；`weekly` / `monthly` 按站点 id 的哈希分散到一周/一个月中的不同日期，避免同一天提交所有站点。调度是无状态的，某天失败会等到下一个周期（可用 `force` 手动补）。
+
+## 元数据 schema
+
+`config/metadata_schema.example.json` 是一个 JSON Schema，每个属性带两个扩展键：
+
+- `x-source`：`extract`（交给 Firecrawl JSON 抽取）、`pipeline`（流水线填写：`source_url`、`crawl_date`、`content_hash`、`access` 等）、`both`（`status`：抽取结果作为提示，例如页面写着 draft guidance 就生成 `draft` 版本，最终值由流水线决定）。
+- `x-embed: true`：设置 `includeForEmbedding`，把值加入向量文本（适合 title、agency、topics）。
+
+JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit Lambda 的 `FIRECRAWL_EXTRACT` 设为 `false`。
+
+## 脚本
+
+| 脚本 | 用途 |
+|---|---|
+| `scripts/dry_run.py` | 本地端到端演示（moto，无需 AWS） |
+| `scripts/reconcile.py SITES [--apply\|--delete]` | 清单中删除（或改为 licensed）的站点 → 文档标为 withdrawn；`--delete` 同时删 kb/ 对象。默认只报告，有漂移时 exit 1 |
+| `scripts/evaluate.py eval/golden.example.json [--current-only] [--min-hit-rate 0.8]` | 黄金集评估 hit@k 和 MRR |
+| `scripts/sync.py [--no-wait]` | 本地立即触发摄取并等待结果；有文档失败时 exit 1 |
+| `scripts/import_xlsx.py` | 从表格生成站点清单 |
+
+脚本从环境变量或被 git 忽略的 `.env` 读取配置（见 `.env.example`）。
+
+## 中国区说明
+
+- 中国区（北京、宁夏）**没有 Amazon Bedrock，因此也没有 Bedrock Knowledge Base**。可以复用采集、S3、版本处理部分，把最后一步换成 Amazon OpenSearch Service 向量索引：增加一个 indexer（分块 + embedding + 写 OpenSearch），在 OpenSearch 中按 `status` 等字段过滤。该 indexer 尚未实现（TODO）。
+- 中国区站点用 **Crawl4AI 跑在 Fargate**（`-c enable_fargate=true`），不使用 Firecrawl SaaS，因此也不需要 webhook。部署前请确认所用服务（如 EventBridge Scheduler、Lambda Function URL）在目标中国区区域可用。
+- 许可：**Crawl4AI** 是 Apache-2.0，另附署名要求，分发或公开使用时须在 NOTICE/README 等显著位置注明：“This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).” 本仓库已在 NOTICE 和 Crawl4AI 任务的命令行输出中包含该声明。**自托管 Firecrawl** 是 AGPL-3.0；如果修改它并通过网络提供服务，需要按 AGPL 公开修改后的源码，使用前请确认合规要求。crawl2rag 只通过 HTTP 调用 Firecrawl（`FIRECRAWL_API_URL` 可指向自托管实例）。
+
+## 何时加入 Step Functions（可选，默认不包含）
+
+默认栈用 SQS + Lambda + webhook 就够了。以下情况再加 Step Functions：
+
+- **人工审核**：新版本先以 `draft` 进入，等待审核人批准（`waitForTaskToken`）后再改为 `current` 并触发摄取。适合法规类内容要求“发布前复核”的场景。
+- **超大回填**：用 Distributed Map 并发跑成千上万个 URL 或站点（例如首次导入或换 embedding 模型后全量重建），并控制并发和失败容忍度。
+- **审计可见性**：需要在控制台看到每次运行的每一步、输入输出和失败点，并长期保留执行历史时。
+
+## 安全
+
+- **推荐启用 GuardDuty Malware Protection for S3**（未放在 CDK 中）：对该桶（至少 `raw/` 前缀）开启扫描，抓取到的 PDF/附件在进入知识库前先被扫描；可根据扫描结果标签（`GuardDutyMalwareScanStatus`）在桶策略里拒绝读取被感染的对象。
+- webhook 是公开的 Function URL（Firecrawl 无法做 SigV4），每个请求都先校验 HMAC 签名，再校验 `site_id` 在清单中、页面 URL 属于该站点域名，然后才写入 S3。
+- 密钥只放在 Secrets Manager（Firecrawl key、webhook secret）或被忽略的 `.env`；代码和日志里不出现密钥。
+- 桶：开启版本控制、阻止公共访问、强制 TLS、SSE-S3；`raw/` 的非当前版本 365 天后过期。DynamoDB 开启 PITR。
+- 只采集公开内容；`access: licensed` 的站点永不抓取。Firecrawl 遵守 robots.txt；Crawl4AI 任务开启 `check_robots_txt` 并限速。
+
+## 限制与 TODO
+
+- `collector: api` 只是 stub（各官方 API 的入口列在 `src/crawl2rag/collectors/api.py`）。
+- Crawl4AI 路径不做 LLM 元数据抽取，只带站点的 `static_metadata`。
+- Firecrawl 签名不含时间戳，理论上可以重放；写入是幂等的（确定性 key + 内容哈希），重放不会产生新版本。需要更严时可记录 `webhookId` 并拒绝重复。
+- 中国区 OpenSearch indexer 未实现。
+- 同一内容出现在两个 URL 时只做精确去重（哈希），不做近似去重。
+
+## 致谢
+
+复用代码的来源与许可见 [NOTICE](NOTICE)：aws-samples/sample-crawl4ai-bedrock-knowledge-base（MIT-0）和 luminati-io/bedrock-web-kb-brightdata（MIT-0）。

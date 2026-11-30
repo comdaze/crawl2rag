@@ -1,0 +1,25 @@
+{
+  "$comment": "JSON Schema for document metadata. x-source: extract (asked from the Firecrawl JSON extractor), pipeline (set by crawl2rag), both (extracted as a hint, final value set by crawl2rag). x-embed: true adds the value to the embedded text. format=date values are stored as NUMBER YYYYMMDD so range filters work.",
+  "x-prompt": "Extract document metadata. Use only facts stated on the page and leave a field empty when it is not stated. Dates as YYYY-MM-DD.",
+  "type": "object",
+  "properties": {
+    "agency": {"type": "string", "description": "Organization that issued the document", "x-source": "extract", "x-embed": true},
+    "region": {"type": "string", "description": "Country or region the document applies to", "x-source": "extract"},
+    "title": {"type": "string", "description": "Document title", "x-source": "extract", "x-embed": true},
+    "doc_number": {"type": "string", "description": "Official document number or identifier", "x-source": "extract", "x-embed": true},
+    "version": {"type": "string", "description": "Version or revision label stated on the document", "x-source": "extract"},
+    "status": {"type": "string", "enum": ["draft", "current", "withdrawn", "superseded"], "description": "Lifecycle status stated on the page (for example 'draft guidance' -> draft)", "x-source": "both"},
+    "publish_date": {"type": "string", "format": "date", "description": "Publication date", "x-source": "extract"},
+    "effective_date": {"type": "string", "format": "date", "description": "Date the document takes effect", "x-source": "extract"},
+    "supersedes": {"type": "string", "description": "Number or title of the document this one replaces", "x-source": "extract"},
+    "topics": {"type": "array", "items": {"type": "string"}, "description": "Up to 5 short topic keywords", "x-source": "extract", "x-embed": true},
+    "source_url": {"type": "string", "x-source": "pipeline"},
+    "crawl_date": {"type": "string", "format": "date", "x-source": "pipeline"},
+    "content_hash": {"type": "string", "x-source": "pipeline"},
+    "access": {"type": "string", "enum": ["public", "licensed"], "x-source": "pipeline"},
+    "kb_version": {"type": "integer", "x-source": "pipeline"},
+    "site_id": {"type": "string", "x-source": "pipeline"},
+    "category": {"type": "string", "x-source": "pipeline"},
+    "priority": {"type": "string", "enum": ["P0", "P1", "P2"], "x-source": "pipeline"}
+  }
+}

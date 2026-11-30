@@ -1,0 +1,48 @@
+crawl2rag
+Copyright (c) 2026 Alex Chen (placeholder)
+
+This project contains code adapted from the following projects.
+
+--------------------------------------------------------------------------------
+sample-crawl4ai-bedrock-knowledge-base
+https://github.com/aws-samples/sample-crawl4ai-bedrock-knowledge-base
+License: MIT No Attribution (MIT-0)
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Adapted in:
+  src/crawl2rag/sidecar.py              typed metadata attributes, sidecar size check
+  src/crawl2rag/layout.py               URL canonicalization and file naming
+  src/crawl2rag/collectors/crawl4ai.py  deep-crawl setup and scope filtering
+  src/crawl2rag/handlers/ingest.py      StartIngestionJob call
+  scripts/sync.py                       ingestion polling (local CLI only)
+  docker/crawl4ai.Dockerfile            pinned base image, non-root user
+
+--------------------------------------------------------------------------------
+bedrock-web-kb-brightdata
+https://github.com/luminati-io/bedrock-web-kb-brightdata
+License: MIT No Attribution (MIT-0)
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Adapted in:
+  src/crawl2rag/hashing.py     content hash (unchanged)
+  src/crawl2rag/processor.py   exact-duplicate suppression, write-order commit point
+  src/crawl2rag/reconcile.py   reconcile against the intended list, safety rules
+  src/crawl2rag/evaluate.py    golden set, hit@k, MRR
+  scripts/reconcile.py, scripts/evaluate.py, scripts/sync.py
+  eval/golden.example.json     golden set format
+Not used: Bright Data client, HTML cleaning, MinHash near-duplicate detection.
+
+--------------------------------------------------------------------------------
+Crawl4AI (dependency of the optional Fargate collector, not vendored)
+https://github.com/unclecode/crawl4ai
+License: Apache License 2.0 with an attribution requirement.
+
+This product includes software developed by UncleCode (https://x.com/unclecode)
+as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
+
+--------------------------------------------------------------------------------
+Firecrawl
+https://github.com/firecrawl/firecrawl
+crawl2rag calls the Firecrawl HTTP API and does not include Firecrawl code.
+The self-hosted Firecrawl server is licensed AGPL-3.0; review the AGPL terms
+before self-hosting a modified version.

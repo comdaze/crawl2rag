@@ -1,0 +1,15 @@
+[
+  {
+    "question": "How do I rotate an API key?",
+    "expect": ["https://example.com/docs/keys"]
+  },
+  {
+    "question": "Which regions are supported?",
+    "expect": ["https://example.com/docs/regions"],
+    "filter": {"equals": {"key": "status", "value": "current"}}
+  },
+  {
+    "question": "What changed in the latest release?",
+    "expect": ["https://example.com/news/release-2"]
+  }
+]

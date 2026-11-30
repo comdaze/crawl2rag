@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crawl2rag"
+version = "0.1.0"
+description = "Config-driven pipeline that turns websites into a versioned Amazon Bedrock knowledge base."
+requires-python = ">=3.12"
+license = { text = "MIT-0" }
+dependencies = [
+    "pydantic>=2.7,<3",
+    "pyyaml>=6,<7",
+    "boto3>=1.35",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "moto[s3,dynamodb,sqs,sns,secretsmanager]>=5"]
+cdk = ["aws-cdk-lib>=2.200,<3", "constructs>=10,<11"]
+crawl4ai = ["crawl4ai==0.9.2"]
+import = ["openpyxl>=3.1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]

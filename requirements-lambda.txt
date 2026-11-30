@@ -1,0 +1,3 @@
+# Runtime dependencies bundled into the Lambda asset (boto3 comes with the runtime).
+pydantic>=2.7,<3
+pyyaml>=6,<7

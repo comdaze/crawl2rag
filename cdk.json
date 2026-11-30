@@ -1,0 +1,12 @@
+{
+  "app": "python3 infra/app.py",
+  "watch": {"include": ["infra/**", "src/**", "config/**"]},
+  "context": {
+    "sites_config": "config/sites.example.yaml",
+    "metadata_schema": "config/metadata_schema.example.json",
+    "enable_fargate": "false",
+    "schedule_timezone": "Asia/Shanghai",
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/core:target-partitions": ["aws", "aws-cn"]
+  }
+}
