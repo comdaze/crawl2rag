@@ -108,6 +108,16 @@ def test_submit_can_tag_tasks_it_runs():
     assert '"ecs:TagResource"' in body and '"ecs:CreateAction": "RunTask"' in body
 
 
+def test_raw_writers_can_check_existing_pages(template):
+    # The change-tracking skip calls HeadObject on raw/; without s3:GetObject it gets 403, not 404.
+    import json
+
+    for logical_id, res in template.find_resources("AWS::IAM::Policy").items():
+        if logical_id.startswith(("SubmitFn", "WebhookFn")):
+            stmts = json.dumps(res["Properties"]["PolicyDocument"]["Statement"])
+            assert "s3:GetObject*" in stmts and "/raw/*" in stmts, logical_id
+
+
 def test_webhook_stage_has_access_logs(template):
     template.has_resource_properties("AWS::ApiGatewayV2::Stage", {
         "AccessLogSettings": Match.object_like({"DestinationArn": Match.any_value(),

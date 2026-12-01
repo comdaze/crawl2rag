@@ -189,6 +189,7 @@ class Crawl2RagStack(Stack):
         })
         secret.grant_read(submit_fn)
         bucket.grant_put(submit_fn, "raw/*")  # single-page scrapes write directly
+        bucket.grant_read(submit_fn, "raw/*")  # HeadObject for the change-tracking skip
         submit_fn.add_event_source(sources.SqsEventSource(
             site_queue, batch_size=5, report_batch_item_failures=True, max_concurrency=5))
 

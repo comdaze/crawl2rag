@@ -18,7 +18,7 @@ from aws_cdk import aws_lambda as lambda_
 ROOT = Path(__file__).resolve().parents[1]
 REQUIREMENTS = "requirements-lambda.txt"
 ASSET_EXCLUDE = [
-    ".venv", ".git", "cdk.out", "tests", "eval", "scripts", "infra", "docker", "docs",
+    ".venv", ".git", "cdk.out", "tests", "eval", "scripts", "infra", "docker", "docs", "web", "demo",
     "**/__pycache__", ".pytest_cache", "*.md", ".env", "*.xlsx",
 ]
 
