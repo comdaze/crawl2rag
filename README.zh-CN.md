@@ -8,11 +8,11 @@
 
 ## 演示视频
 
-[![crawl2rag 检索演示](docs/demo.gif)](https://github.com/comdaze/crawl2rag/releases/tag/demo-video-2026-11-30)
+![crawl2rag 检索演示](docs/demo.zh-CN.gif)
 
 ## 架构
 
-![crawl2rag 架构图](docs/architecture.png)
+![crawl2rag 架构图](docs/architecture.zh-CN.png)
 
 1. EventBridge Scheduler 每天 02:00 调用 scheduler Lambda。它读取站点清单，挑出到期站点，每个站点往 sites 队列发一条消息（失败进 DLQ）。
 2. submit Lambda 按采集器路由：Firecrawl 站点调用 `/v2/crawl` 并带上 webhook（`max_depth: 0` 的站点走同步 `/v2/scrape`，结果直接写 `raw/`）；crawl4ai 站点用 `ecs:RunTask` 启动 Fargate 任务；`api` 站点目前是 stub。
@@ -189,7 +189,7 @@ JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit L
 | `scripts/apply_static_metadata.py SITES [--apply]` | 把站点清单的 `static_metadata` 写回当前版本的 kb/ sidecar（正文没变的文档不会重新处理）。默认只报告，有差异时 exit 1 |
 | `scripts/build_collector_image.py` | 在 CodeBuild（arm64）里构建 Crawl4AI 镜像并推送到 ECR |
 | `scripts/compare_collectors.py` | 在同一批页面上对比 Crawl4AI 和 Firecrawl 的输出 |
-| `scripts/draw_architecture.py [ICON_DIR]` | 用官方 AWS 架构图标重新生成架构图（SVG + PNG）；不给图标目录时自动下载固定版本，PNG 需要 Google Chrome |
+| `scripts/draw_architecture.py [ICON_DIR]` | 用官方 AWS 架构图标重新生成中英文架构图（`docs/architecture.zh-CN.*` 和 `docs/architecture.*`，SVG + PNG）；不给图标目录时自动下载固定版本，PNG 需要 Google Chrome |
 
 脚本从环境变量或被 git 忽略的 `.env` 读取配置（见 `.env.example`）。
 
@@ -221,7 +221,6 @@ Lambda 依赖：修改 `requirements-lambda.in`，再用该文件开头的命令
 - 知识库服务角色：`create_kb.py` 每次运行都会重新写入信任策略（只信任本账号的 Bedrock 知识库）和权限策略（`ListBucket` 限定 `kb/` 前缀，`GetObject` 只读 `kb/*`）。
 - 桶：开启版本控制、阻止公共访问、强制 TLS、SSE-S3；`raw/` 的非当前版本 365 天后过期。DynamoDB 开启 PITR。
 - 只采集公开内容；`access: licensed` 的站点永不抓取。Firecrawl 遵守 robots.txt；Crawl4AI 任务开启 `check_robots_txt` 并限速。
-- 演示用的本地检索页面（`demo/search_ui/`）只监听 127.0.0.1，并校验 Host、Origin 和 Content-Type，防止 DNS rebinding 和跨站请求。
 
 ### 已知取舍
 
@@ -252,11 +251,11 @@ Crawl4AI 按站点调整页面处理（Firecrawl 忽略这些设置）：
       markdown: raw                     # fit（剪枝，默认）或 raw
 ```
 
-可选的 LLM 元数据抽取（`crawl2rag.extract`，Bedrock Converse + 同一 metadata schema）：本地 `--extract-model us.amazon.nova-lite-v1:0`，Fargate 用 `-c extract_model_id=...`。与 Firecrawl 的对比结果见 [docs/collector-comparison.md](docs/collector-comparison.md)，复现脚本 `scripts/compare_collectors.py`。
+可选的 LLM 元数据抽取（`crawl2rag.extract`，Bedrock Converse + 同一 metadata schema）：本地 `--extract-model us.amazon.nova-lite-v1:0`，Fargate 用 `-c extract_model_id=...`。与 Firecrawl 的对比结果见 [docs/collector-comparison.zh-CN.md](docs/collector-comparison.zh-CN.md)，复现脚本 `scripts/compare_collectors.py`。
 
 ## 接入 AWS Quick
 
-见 [docs/quick-integration.md](docs/quick-integration.md)。用 `python scripts/kb_info.py` 取得知识库 ARN。
+见 [docs/quick-integration.zh-CN.md](docs/quick-integration.zh-CN.md)。用 `python scripts/kb_info.py` 取得知识库 ARN。
 
 ## 致谢
 

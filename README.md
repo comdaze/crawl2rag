@@ -8,9 +8,7 @@ Flow: site list → collector (Firecrawl SaaS or self-hosted Crawl4AI) → S3 (M
 
 ## Demo
 
-[![crawl2rag retrieval demo (Chinese subtitles)](docs/demo.gif)](https://github.com/comdaze/crawl2rag/releases/tag/demo-video-2026-11-30)
-
-The full video with Chinese narration is attached to the [release](https://github.com/comdaze/crawl2rag/releases/tag/demo-video-2026-11-30).
+![crawl2rag retrieval demo](docs/demo.gif)
 
 ## Architecture
 
@@ -190,7 +188,7 @@ JSON extraction costs extra Firecrawl credits per page; to turn it off, set `FIR
 | `scripts/apply_static_metadata.py SITES [--apply]` | Write the site list's `static_metadata` back to the current kb/ sidecars (documents whose text did not change are not processed again). Reports only by default, exits 1 on differences |
 | `scripts/build_collector_image.py` | Build the Crawl4AI image in CodeBuild (arm64) and push it to ECR |
 | `scripts/compare_collectors.py` | Compare Crawl4AI and Firecrawl output on the same pages |
-| `scripts/draw_architecture.py [ICON_DIR]` | Regenerate the architecture diagram (SVG + PNG) with the official AWS Architecture Icons; downloads the pinned icon release if no directory is given; the PNG needs Google Chrome |
+| `scripts/draw_architecture.py [ICON_DIR]` | Regenerate the English and Chinese architecture diagrams (`docs/architecture.*`, `docs/architecture.zh-CN.*`, SVG + PNG) with the official AWS Architecture Icons; downloads the pinned icon release if no directory is given; the PNG needs Google Chrome |
 
 Scripts read their settings from environment variables or the git-ignored `.env` (see `.env.example`).
 
@@ -222,7 +220,6 @@ SQS + Lambda + webhook is enough for the default stack. Add Step Functions when 
 - Knowledge base service role: every run of `create_kb.py` rewrites the trust policy (Bedrock knowledge bases of this account only) and the permission policy (`ListBucket` limited to the `kb/` prefix, `GetObject` on `kb/*` only).
 - Bucket: versioning, Block Public Access, TLS enforced, SSE-S3; noncurrent versions under `raw/` expire after 365 days. DynamoDB has PITR.
 - Only public content is collected; sites with `access: licensed` are never crawled. Firecrawl honors robots.txt; Crawl4AI tasks enable `check_robots_txt` and rate limiting.
-- The local search page of the demo (`demo/search_ui/`) listens on 127.0.0.1 only and checks Host, Origin and Content-Type, which blocks DNS rebinding and cross-site requests.
 
 ### Known trade-offs
 
@@ -253,11 +250,11 @@ Crawl4AI page handling is tuned per site (Firecrawl ignores these settings):
       markdown: raw                     # fit (pruned, default) or raw
 ```
 
-Optional LLM metadata extraction (`crawl2rag.extract`, Bedrock Converse with the same metadata schema): `--extract-model us.amazon.nova-lite-v1:0` locally, `-c extract_model_id=...` on Fargate. The comparison with Firecrawl is in [docs/collector-comparison.md](docs/collector-comparison.md) (in Chinese); `scripts/compare_collectors.py` reproduces it.
+Optional LLM metadata extraction (`crawl2rag.extract`, Bedrock Converse with the same metadata schema): `--extract-model us.amazon.nova-lite-v1:0` locally, `-c extract_model_id=...` on Fargate. The comparison with Firecrawl is in [docs/collector-comparison.md](docs/collector-comparison.md); `scripts/compare_collectors.py` reproduces it.
 
 ## Connecting AWS Quick
 
-See [docs/quick-integration.md](docs/quick-integration.md) (in Chinese). `python scripts/kb_info.py` prints the knowledge base ARN.
+See [docs/quick-integration.md](docs/quick-integration.md). `python scripts/kb_info.py` prints the knowledge base ARN.
 
 ## Acknowledgements
 

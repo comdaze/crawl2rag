@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Draw docs/architecture.svg and docs/architecture.png with the official AWS Architecture Icons.
+"""Draw the architecture diagram with the official AWS Architecture Icons, in English and Chinese:
+docs/architecture.svg/.png (English) and docs/architecture.zh-CN.svg/.png (Chinese).
     python scripts/draw_architecture.py [ICON_DIR]
 ICON_DIR is an unpacked AWS Architecture Icons package. Without it, the pinned release below is
 downloaded once to ~/.cache/crawl2rag/. The PNG is rendered with headless Google Chrome; set
-CHROME to its binary if it is not in the default macOS location. Edit GROUPS, NODES, EDGES and
-BADGES below to change the diagram. Icons: https://aws.amazon.com/architecture/icons/
+CHROME to its binary if it is not in the default macOS location. Edit GROUPS, NODES, _EDGES and
+BADGES below to change the diagram, TEXT for the labels. Icons: https://aws.amazon.com/architecture/icons/
 """
 import base64
 import io
@@ -19,8 +20,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT_SVG = ROOT / "docs" / "architecture.svg"
-OUT_PNG = ROOT / "docs" / "architecture.png"
+OUT_DIR = ROOT / "docs"
 ICON_RELEASE = "07312026"
 ICON_URL = ("https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/"
             "architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip")
@@ -55,56 +55,58 @@ ICONS = {
 }
 
 # ---- layout --------------------------------------------------------------------------------
-# group: (x1, y1, x2, y2, label, style, label offset); style is cloud | region | vpc | generic
+# Geometry is shared; text comes from TEXT[lang]. Output files: docs/architecture{suffix}.svg/.png
+LANGS = {"en": "", "zh": ".zh-CN"}
+# group: (x1, y1, x2, y2, text key, style, label offset); style is cloud | region | vpc | generic
 GROUPS = [
-    (620, 10, 1000, 252, "Internet", "generic", 0),
-    (30, 282, 1470, 1012, "AWS Cloud", "cloud", 0),
-    (52, 326, 1448, 990, "Region", "region", 0),
-    (650, 476, 840, 640, "VPC", "vpc", 0),
-    (88, 640, 392, 790, "使用方", "generic", 26),
+    (620, 10, 1000, 252, "g.internet", "generic", 0),
+    (30, 282, 1470, 1012, "g.cloud", "cloud", 0),
+    (52, 326, 1448, 990, "g.region", "region", 0),
+    (650, 476, 840, 640, "g.vpc", "vpc", 0),
+    (88, 640, 392, 790, "g.consumers", "generic", 26),
 ]
-# node: id -> (icon, cx, cy, title ("\n" splits lines), detail lines, label side: below | right | above)
+# node: id -> (icon, cx, cy, label side: below | right | above); text in TEXT[lang][id]
 NODES = {
-    "sched": ("scheduler", 125, 430, "Amazon EventBridge\nScheduler", ["每天 02:00（可关闭）"], "below"),
-    "fn_sched": ("lambda", 270, 430, "Lambda: scheduler", ["挑出到期站点"], "below"),
-    "q_sites": ("sqs", 415, 430, "Amazon SQS", ["sites 队列 + DLQ"], "below"),
-    "fn_submit": ("lambda", 560, 430, "Lambda: submit", ["按采集器路由"], "below"),
-    "firecrawl": ("saas", 745, 106, "Firecrawl SaaS", ["/v2/crawl · /v2/scrape"], "above"),
-    "web": ("globe", 745, 210, "公开网站", ["站点清单中的站点"], "right"),
-    "fargate": ("fargate", 745, 548, "AWS Fargate: Crawl4AI", ["可选 · 中国区站点"], "below"),
-    "apigw": ("apigw", 935, 430, "Amazon API Gateway", ["HTTP API · POST /firecrawl"], "below"),
-    "fn_webhook": ("lambda", 1080, 430, "Lambda: webhook", ["校验 HMAC 签名"], "below"),
-    "raw": ("bucket", 1225, 430, "S3 raw/", ["md + sidecar", "开启版本控制"], "right"),
-    "fn_process": ("lambda", 1225, 715, "Lambda: process", ["哈希 / 去重", "版本迁移"], "right"),
-    "kb": ("bucket", 945, 715, "S3 kb/", ["只有当前版本"], "below"),
-    "bedrock": ("bedrock", 590, 715, "Amazon Bedrock Knowledge Bases", ["托管 KB · S3 数据源 kb/"], "above"),
-    "quick": ("quick", 170, 710, "Amazon Quick", [], "below"),
-    "app": ("client", 310, 710, "应用 / Agent", [], "below"),
-    "archive": ("bucket", 1225, 895, "S3 archive/", ["被替代或撤回的版本"], "right"),
-    "ddb": ("ddb", 1065, 895, "Amazon DynamoDB", ["versions 表"], "below"),
-    "sns": ("sns", 905, 895, "Amazon SNS", ["状态变更通知"], "below"),
-    "q_ingest": ("sqs", 745, 895, "Amazon SQS", ["ingest 队列", "5 分钟批窗口"], "below"),
-    "fn_ingest": ("lambda", 590, 895, "Lambda: ingest", ["StartIngestionJob"], "below"),
-    "secrets": ("secrets", 240, 895, "AWS Secrets Manager", ["Firecrawl API key 与 webhook secret", "submit / webhook 读取"], "below"),
+    "sched": ("scheduler", 125, 430, "below"),
+    "fn_sched": ("lambda", 270, 430, "below"),
+    "q_sites": ("sqs", 415, 430, "below"),
+    "fn_submit": ("lambda", 560, 430, "below"),
+    "firecrawl": ("saas", 745, 106, "above"),
+    "web": ("globe", 745, 210, "right"),
+    "fargate": ("fargate", 745, 548, "below"),
+    "apigw": ("apigw", 935, 430, "below"),
+    "fn_webhook": ("lambda", 1080, 430, "below"),
+    "raw": ("bucket", 1225, 430, "right"),
+    "fn_process": ("lambda", 1225, 715, "right"),
+    "kb": ("bucket", 945, 715, "below"),
+    "bedrock": ("bedrock", 590, 715, "above"),
+    "quick": ("quick", 170, 710, "below"),
+    "app": ("client", 310, 710, "below"),
+    "archive": ("bucket", 1225, 895, "right"),
+    "ddb": ("ddb", 1065, 895, "below"),
+    "sns": ("sns", 905, 895, "below"),
+    "q_ingest": ("sqs", 745, 895, "below"),
+    "fn_ingest": ("lambda", 590, 895, "below"),
+    "secrets": ("secrets", 240, 895, "below"),
 }
 H2 = S // 2
-# edge: (points, arrowhead?, dashed?, label: (text, x, y, anchor) or None)
-EDGES = [
+# edge: (points, arrowhead?, dashed?, label: (text key, x, y, anchor) or None)
+_EDGES = [
     ([(153, 430), (242, 430)], True, False, None),
     ([(298, 430), (387, 430)], True, False, None),
     ([(443, 430), (532, 430)], True, False, None),
-    ([(560, 430 - H2), (560, 106), (717, 106)], True, False, ("提交爬取（带 webhook）", 552, 200, "end")),
-    ([(773, 106), (935, 106), (935, 430 - H2)], True, False, ("逐页回调", 943, 200, "start")),
-    ([(745, 134), (745, 182)], True, False, ("抓取", 753, 162, "start")),
-    ([(588, 430), (632, 430), (632, 548), (717, 548)], True, True, ("ecs:RunTask", 624, 525, "end")),
-    ([(745, 548 - H2), (745, 238)], True, True, ("抓取", 753, 370, "start")),
+    ([(560, 430 - H2), (560, 106), (717, 106)], True, False, ("e.submit", 552, 200, "end")),
+    ([(773, 106), (935, 106), (935, 430 - H2)], True, False, ("e.callback", 943, 200, "start")),
+    ([(745, 134), (745, 182)], True, False, ("e.fetch", 753, 162, "start")),
+    ([(588, 430), (632, 430), (632, 548), (717, 548)], True, True, ("e.runtask", 624, 525, "end")),
+    ([(745, 548 - H2), (745, 238)], True, True, ("e.fetch", 753, 370, "start")),
     ([(963, 430), (1052, 430)], True, False, None),
     ([(1108, 430), (1197, 430)], True, False, None),
-    ([(773, 548), (1155, 548), (1155, 430)], False, True, ("直接写入 raw/", 960, 540, "middle")),
-    ([(1225, 430 + H2), (1225, 715 - H2)], True, False, ("ObjectCreated *.md", 1235, 580, "start")),
+    ([(773, 548), (1155, 548), (1155, 430)], False, True, ("e.direct", 960, 540, "middle")),
+    ([(1225, 430 + H2), (1225, 715 - H2)], True, False, ("e.created", 1235, 580, "start")),
     ([(1197, 715), (973, 715)], True, False, None),
-    ([(917, 715), (618, 715)], True, True, ("增量同步", 768, 707, "middle")),
-    ([(392, 715), (562, 715)], True, False, ("Retrieve + 元数据过滤", 477, 707, "middle")),
+    ([(917, 715), (618, 715)], True, True, ("e.sync", 768, 707, "middle")),
+    ([(392, 715), (562, 715)], True, False, ("e.retrieve", 477, 707, "middle")),
     ([(1225, 715 + H2), (1225, 895 - H2)], True, False, None),
     ([(1225, 815), (745, 815), (745, 895 - H2)], True, False, None),
     ([(1065, 815), (1065, 895 - H2)], True, False, None),
@@ -114,6 +116,86 @@ EDGES = [
 ]
 # numbered step badges: (number, cx, cy)
 BADGES = [(1, 89, 396), (2, 524, 396), (3, 899, 396), (4, 1189, 681), (5, 709, 861), (6, 104, 656)]
+
+# node text: (title, "\n" splits lines; detail lines)
+TEXT = {
+    "en": {
+        "g.internet": "Internet", "g.cloud": "AWS Cloud", "g.region": "Region", "g.vpc": "VPC",
+        "g.consumers": "Consumers",
+        "sched": ("Amazon EventBridge\nScheduler", ["daily at 02:00 (can be off)"]),
+        "fn_sched": ("Lambda: scheduler", ["picks the sites due"]),
+        "q_sites": ("Amazon SQS", ["sites queue + DLQ"]),
+        "fn_submit": ("Lambda: submit", ["routes by collector"]),
+        "firecrawl": ("Firecrawl SaaS", ["/v2/crawl · /v2/scrape"]),
+        "web": ("Public websites", ["sites in the site list"]),
+        "fargate": ("AWS Fargate: Crawl4AI", ["optional · China sites"]),
+        "apigw": ("Amazon API Gateway", ["HTTP API · POST /firecrawl"]),
+        "fn_webhook": ("Lambda: webhook", ["verifies HMAC signature"]),
+        "raw": ("S3 raw/", ["md + sidecar", "versioned"]),
+        "fn_process": ("Lambda: process", ["hash / dedupe", "moves versions"]),
+        "kb": ("S3 kb/", ["current versions only"]),
+        "bedrock": ("Amazon Bedrock Knowledge Bases", ["managed KB · S3 source kb/"]),
+        "quick": ("Amazon Quick", []),
+        "app": ("Apps / agents", []),
+        "archive": ("S3 archive/", ["superseded or withdrawn"]),
+        "ddb": ("Amazon DynamoDB", ["versions table"]),
+        "sns": ("Amazon SNS", ["status changes"]),
+        "q_ingest": ("Amazon SQS", ["ingest queue", "5-minute batch window"]),
+        "fn_ingest": ("Lambda: ingest", ["StartIngestionJob"]),
+        "secrets": ("AWS Secrets Manager", ["Firecrawl API key + webhook secret", "read by submit / webhook"]),
+        "e.submit": "submit crawl (with webhook)", "e.callback": "per-page callback", "e.fetch": "fetch",
+        "e.runtask": "ecs:RunTask", "e.direct": "writes raw/ directly", "e.created": "ObjectCreated *.md",
+        "e.sync": "incremental sync", "e.retrieve": "Retrieve + filters",
+    },
+    "zh": {
+        "g.internet": "Internet", "g.cloud": "AWS Cloud", "g.region": "Region", "g.vpc": "VPC",
+        "g.consumers": "使用方",
+        "sched": ("Amazon EventBridge\nScheduler", ["每天 02:00（可关闭）"]),
+        "fn_sched": ("Lambda: scheduler", ["挑出到期站点"]),
+        "q_sites": ("Amazon SQS", ["sites 队列 + DLQ"]),
+        "fn_submit": ("Lambda: submit", ["按采集器路由"]),
+        "firecrawl": ("Firecrawl SaaS", ["/v2/crawl · /v2/scrape"]),
+        "web": ("公开网站", ["站点清单中的站点"]),
+        "fargate": ("AWS Fargate: Crawl4AI", ["可选 · 中国区站点"]),
+        "apigw": ("Amazon API Gateway", ["HTTP API · POST /firecrawl"]),
+        "fn_webhook": ("Lambda: webhook", ["校验 HMAC 签名"]),
+        "raw": ("S3 raw/", ["md + sidecar", "开启版本控制"]),
+        "fn_process": ("Lambda: process", ["哈希 / 去重", "版本迁移"]),
+        "kb": ("S3 kb/", ["只有当前版本"]),
+        "bedrock": ("Amazon Bedrock Knowledge Bases", ["托管 KB · S3 数据源 kb/"]),
+        "quick": ("Amazon Quick", []),
+        "app": ("应用 / Agent", []),
+        "archive": ("S3 archive/", ["被替代或撤回的版本"]),
+        "ddb": ("Amazon DynamoDB", ["versions 表"]),
+        "sns": ("Amazon SNS", ["状态变更通知"]),
+        "q_ingest": ("Amazon SQS", ["ingest 队列", "5 分钟批窗口"]),
+        "fn_ingest": ("Lambda: ingest", ["StartIngestionJob"]),
+        "secrets": ("AWS Secrets Manager", ["Firecrawl API key 与 webhook secret", "submit / webhook 读取"]),
+        "e.submit": "提交爬取（带 webhook）", "e.callback": "逐页回调", "e.fetch": "抓取",
+        "e.runtask": "ecs:RunTask", "e.direct": "直接写入 raw/", "e.created": "ObjectCreated *.md",
+        "e.sync": "增量同步", "e.retrieve": "Retrieve + 元数据过滤",
+    },
+}
+assert set(TEXT["en"]) == set(TEXT["zh"])
+
+
+def groups(lang: str) -> list[tuple]:
+    """(x1, y1, x2, y2, label, style, offset, key) for each group."""
+    return [(x1, y1, x2, y2, TEXT[lang][key], style, off, key) for x1, y1, x2, y2, key, style, off in GROUPS]
+
+
+def nodes(lang: str) -> dict[str, tuple]:
+    """id -> (icon, cx, cy, title, details, side)."""
+    return {nid: (icon, cx, cy, *TEXT[lang][nid], side) for nid, (icon, cx, cy, side) in NODES.items()}
+
+
+def edges(lang: str) -> list[tuple]:
+    """(points, arrow, dashed, (label, x, y, anchor) | None)."""
+    return [(pts, arrow, dashed, (TEXT[lang][lbl[0]], *lbl[1:]) if lbl else None)
+            for pts, arrow, dashed, lbl in _EDGES]
+
+
+EDGES = edges("en")  # geometry users that do not care about the language
 
 
 # ---- rendering -----------------------------------------------------------------------------
@@ -166,7 +248,7 @@ def group(x1: int, y1: int, x2: int, y2: int, name: str, style: str, offset: int
     return out
 
 
-def build_svg(icons: Path) -> str:
+def build_svg(icons: Path, lang: str) -> str:
     used = {n[0] for n in NODES.values()} | {"g-cloud", "g-region", "g-vpc"}
     defs = []
     for key in sorted(used):
@@ -174,18 +256,18 @@ def build_svg(icons: Path) -> str:
         defs.append(f'<symbol id="{key}" viewBox="0 0 1 1"><image href="data:image/svg+xml;base64,{data}" '
                     f'width="1" height="1"/></symbol>')
     body = []
-    for g in GROUPS:
-        body += group(*g)
-    for points, arrow, dashed, lbl in EDGES:
+    for g in groups(lang):
+        body += group(*g[:7])
+    for points, arrow, dashed, lbl in edges(lang):
         d = " ".join(f"{x},{y}" for x, y in points)
         dash = ' stroke-dasharray="6 4"' if dashed else ""
         head = ' marker-end="url(#arrow)"' if arrow else ""
         body.append(f'<polyline points="{d}" fill="none" stroke="{LINE}" stroke-width="1.6"{dash}{head}/>')
-    for points, _, _, lbl in EDGES:
+    for points, _, _, lbl in edges(lang):
         if lbl:
             s, x, y, anchor = lbl
             body.append(text(x, y, s, 12, GREY, anchor, 400, halo=True))
-    for icon, cx, cy, title, details, side in NODES.values():
+    for icon, cx, cy, title, details, side in nodes(lang).values():
         body.append(f'<use href="#{icon}" x="{cx - H2}" y="{cy - H2}" width="{S}" height="{S}"/>')
         body += label(cx, cy, title, details, side)
     for n, cx, cy in BADGES:
@@ -220,9 +302,12 @@ def render_png(svg: Path, png: Path) -> None:
 
 
 def main() -> None:
-    OUT_SVG.write_text(build_svg(icon_dir()), encoding="utf-8")
-    render_png(OUT_SVG, OUT_PNG)
-    print(f"wrote {OUT_SVG.relative_to(ROOT)} and {OUT_PNG.relative_to(ROOT)}")
+    icons = icon_dir()
+    for lang, suffix in LANGS.items():
+        svg, png = OUT_DIR / f"architecture{suffix}.svg", OUT_DIR / f"architecture{suffix}.png"
+        svg.write_text(build_svg(icons, lang), encoding="utf-8")
+        render_png(svg, png)
+        print(f"wrote {svg.relative_to(ROOT)} and {png.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

@@ -1,106 +1,108 @@
-# 采集器对比：Crawl4AI vs Firecrawl（冒烟站点）
+# Collector comparison: Crawl4AI vs Firecrawl (smoke sites)
 
-背景：Firecrawl SaaS 不能用于这个客户，Crawl4AI 改为主采集器。本文用冒烟测试的 2 个公开页面（`examples/smoke/sites.yaml`）比较两者的输出质量。
+English | [简体中文](collector-comparison.zh-CN.md)
 
-## 方法
+Background: Firecrawl SaaS cannot be used for this customer, so Crawl4AI becomes the main collector. This document compares the output quality of the two on the 2 public pages of the smoke test (`examples/smoke/sites.yaml`).
 
-- **Firecrawl**：复用冒烟测试时已经存进 `raw/` 的输出（没有重新抓取，不消耗 credits）。设置是当时的默认值：`onlyMainContent: true`、markdown + changeTracking + JSON 抽取。
-- **Crawl4AI**：在本地用仓库里的采集器（`crawl2rag.collectors.crawl4ai`，crawl4ai==0.9.2，和 Fargate 镜像同版本同配置）抓同样的站点，`max_depth: 1`、`limit: 5`。输出只写本地，不碰 `kb/` 和知识库。
-- **元数据**：Crawl4AI 页面用 `crawl2rag.extract` 调 Bedrock（Amazon Nova Lite，US 跨区域推理配置 `us.amazon.nova-lite-v1:0`），使用和 Firecrawl 相同的 `metadata_schema`。两边都和人工核对的真值比较（`examples/smoke/compare_truth.json`）。
-- **指标**（`crawl2rag.quality`）：
-  - 噪声：总字符数、导航/样板行（"Skip to"、cookie、反馈表单、Home/Menu 链接等）、纯链接行占比；
-  - 结构：标题、列表项、表格数量；
-  - 完整性：每页从正文中选 3 句，检查是否出现；
-  - 元数据：agency、title、doc_number、version、publish_date、doc_status、topics 逐字段比较；
-  - 每页耗时、峰值内存（Crawl4AI 为 Python 进程加 Chromium 子进程的 RSS 峰值；Firecrawl 是 SaaS，耗时取 webhook 日志中 crawl.started 到页面写入的时间，内存无法测量）。
+## Method
 
-复现：
+- **Firecrawl**: reuses the output already stored in `raw/` by the smoke test (no new crawl, no credits spent). Settings were the defaults at the time: `onlyMainContent: true`, markdown + changeTracking + JSON extraction.
+- **Crawl4AI**: crawls the same sites locally with the repository's collector (`crawl2rag.collectors.crawl4ai`, crawl4ai==0.9.2, the same version and settings as the Fargate image), `max_depth: 1`, `limit: 5`. Output is written locally only; `kb/` and the knowledge base are not touched.
+- **Metadata**: Crawl4AI pages go through `crawl2rag.extract`, which calls Bedrock (Amazon Nova Lite, US cross-Region inference profile `us.amazon.nova-lite-v1:0`) with the same `metadata_schema` as Firecrawl. Both are compared with a hand-checked truth (`examples/smoke/compare_truth.json`).
+- **Metrics** (`crawl2rag.quality`):
+  - noise: total characters, navigation/boilerplate lines ("Skip to", cookies, feedback forms, Home/Menu links and so on), share of link-only lines;
+  - structure: number of headings, list items and tables;
+  - completeness: 3 sentences picked from each page's body, checked for presence;
+  - metadata: agency, title, doc_number, version, publish_date, doc_status and topics compared field by field;
+  - time per page and peak memory (for Crawl4AI, the peak RSS of the Python process plus its Chromium children; Firecrawl is SaaS, so its time is taken from crawl.started to the page write in the webhook logs, and its memory cannot be measured).
+
+Reproduce:
 
 ```bash
 pip install -e ".[dev,crawl4ai]" && python -m playwright install chromium
 python scripts/compare_collectors.py --download --extract-model us.amazon.nova-lite-v1:0
-# 结果在 .compare/results.md 和 .compare/results.json（已被 git 忽略）
+# results in .compare/results.md and .compare/results.json (git-ignored)
 ```
 
-## 结果
+## Results
 
-### ICH Guidelines（`https://www.ich.org/page/ich-guidelines`）
+### ICH Guidelines (`https://www.ich.org/page/ich-guidelines`)
 
-| 指标 | Firecrawl | Crawl4AI（未调优） | Crawl4AI（调优） |
+| Metric | Firecrawl | Crawl4AI (untuned) | Crawl4AI (tuned) |
 |---|---|---|---|
-| 总字符数 | 445 | 367 | 2101 |
-| 非空行数 | 6 | 5 | 15 |
-| 导航/样板行 | 4 | 5 | 0 |
-| 纯链接行 % | 16.7 | 0.0 | 0.0 |
-| 标题 / 列表项 / 表格 | 2 / 0 / 0 | 1 / 0 / 0 | 5 / 0 / 0 |
-| 关键句命中 | **0/3** | **0/3** | **3/3** |
-| 元数据字段匹配 | 5/7 | — | 7/7 |
-| 每页耗时 (s) | 9.6 | 5.2 | 9.3–9.7 |
-| 峰值内存 (MB) | n/a | 538 | 807–843 |
+| Total characters | 445 | 367 | 2101 |
+| Non-empty lines | 6 | 5 | 15 |
+| Navigation/boilerplate lines | 4 | 5 | 0 |
+| Link-only lines % | 16.7 | 0.0 | 0.0 |
+| Headings / list items / tables | 2 / 0 / 0 | 1 / 0 / 0 | 5 / 0 / 0 |
+| Key sentences found | **0/3** | **0/3** | **3/3** |
+| Metadata fields matching | 5/7 | — | 7/7 |
+| Time per page (s) | 9.6 | 5.2 | 9.3–9.7 |
+| Peak memory (MB) | n/a | 538 | 807–843 |
 
-ICH 是 Angular 单页应用，正文在 JavaScript 渲染后才出现。Firecrawl 和未调优的 Crawl4AI 都只拿到了 cookie 提示，正文完全缺失。调优后（等待 `article.page h1` 出现、只取 `article.page`）正文、四个类别的小标题都完整，且没有导航和 cookie 文本。
+ICH is an Angular single-page application whose content appears only after JavaScript runs. Firecrawl and untuned Crawl4AI both got only the cookie notice and none of the content. Tuned (waiting for `article.page h1`, taking only `article.page`), the content and the headings of all four categories are complete, with no navigation or cookie text.
 
-| 元数据字段 | 真值 | Firecrawl | Crawl4AI + Nova Lite |
+| Metadata field | Truth | Firecrawl | Crawl4AI + Nova Lite |
 |---|---|---|---|
 | agency | ICH | ✅ ICH | ✅ ICH |
 | title | ICH Guidelines | ✅ | ✅ |
-| doc_number | 未说明 | ✅ 空 | ✅ 空 |
-| version | 未说明 | ✅ 空 | ✅ 空 |
-| publish_date | 未说明 | ✅ 空 | ✅ 空 |
-| doc_status | 未说明（总览页） | ❌ final | ✅ 空 |
-| topics | quality, safety, efficacy, multidisciplinary | ❌ 空 | ✅ 四个类别 |
+| doc_number | not stated | ✅ empty | ✅ empty |
+| version | not stated | ✅ empty | ✅ empty |
+| publish_date | not stated | ✅ empty | ✅ empty |
+| doc_status | not stated (overview page) | ❌ final | ✅ empty |
+| topics | quality, safety, efficacy, multidisciplinary | ❌ empty | ✅ the four categories |
 
-### FDA Data Integrity Q&A（`https://www.fda.gov/regulatory-information/search-fda-guidance-documents/data-integrity-and-compliance-drug-cgmp-questions-and-answers`）
+### FDA Data Integrity Q&A (`https://www.fda.gov/regulatory-information/search-fda-guidance-documents/data-integrity-and-compliance-drug-cgmp-questions-and-answers`)
 
-| 指标 | Firecrawl | Crawl4AI（未调优） | Crawl4AI（调优） |
+| Metric | Firecrawl | Crawl4AI (untuned) | Crawl4AI (tuned) |
 |---|---|---|---|
-| 总字符数 | 6343 | 2895 | 2259 |
-| 非空行数 | 118 | 22 | 24 |
-| 导航/样板行 | 18 | 8 | 3 |
-| 纯链接行 % | 9.3 | 36.4 | 16.7 |
-| 标题 / 列表项 / 表格 | 5 / 10 / 0 | 1 / 8 / 0 | 2 / 1 / 0 |
-| 关键句命中 | 3/3 | 3/3 | 3/3 |
-| 元数据字段匹配 | 6/7 | — | 7/7 |
-| 每页耗时 (s) | 8.7 | 4.9 | 4.8–5.4 |
-| 峰值内存 (MB) | n/a | 834 | 823–884 |
+| Total characters | 6343 | 2895 | 2259 |
+| Non-empty lines | 118 | 22 | 24 |
+| Navigation/boilerplate lines | 18 | 8 | 3 |
+| Link-only lines % | 9.3 | 36.4 | 16.7 |
+| Headings / list items / tables | 5 / 10 / 0 | 1 / 8 / 0 | 2 / 1 / 0 |
+| Key sentences found | 3/3 | 3/3 | 3/3 |
+| Metadata fields matching | 6/7 | — | 7/7 |
+| Time per page (s) | 8.7 | 4.9 | 4.8–5.4 |
+| Peak memory (MB) | n/a | 834 | 823–884 |
 
-Firecrawl 的输出以 4 行 "Skip to …" 链接、面包屑、"In this section" 导航开头，结尾是评论表单、"Success / Error / Was this page helpful?"。它多出来的标题和列表项大多是这些导航和表单（"Success"、"Error" 也被算作标题），不是正文结构。调优后的 Crawl4AI 只保留 `article#main-content`（去掉 `aside` 和 `form`）：标题、"December 2018"、"Final Level 1 Guidance"、案卷号和正文都在；剩下的纯链接行是"下载最终版指南""联邦公报通知"和案卷号链接，属于有用链接。它仍保留了 "Submit Comments" 一段邮寄地址（3 行样板）。
+Firecrawl's output starts with 4 "Skip to …" links, a breadcrumb and the "In this section" navigation, and ends with the comment form and "Success / Error / Was this page helpful?". Most of its extra headings and list items are this navigation and form ("Success" and "Error" count as headings too), not content structure. Tuned Crawl4AI keeps only `article#main-content` (without `aside` and `form`): the title, "December 2018", "Final Level 1 Guidance", the docket number and the body are all there; the remaining link-only lines are "download the final guidance", "Federal Register notice" and the docket link, which are useful links. It still keeps the "Submit Comments" paragraph with the mailing address (3 boilerplate lines).
 
-| 元数据字段 | 真值 | Firecrawl | Crawl4AI + Nova Lite |
+| Metadata field | Truth | Firecrawl | Crawl4AI + Nova Lite |
 |---|---|---|---|
 | agency | FDA | ✅ Food and Drug Administration | ✅ Food and Drug Administration |
-| title | Data Integrity and Compliance With Drug CGMP: Questions and Answers | ✅ | ✅（带 " \| FDA" 后缀） |
+| title | Data Integrity and Compliance With Drug CGMP: Questions and Answers | ✅ | ✅ (with a " \| FDA" suffix) |
 | doc_number | FDA-2018-D-3984 | ✅ | ✅ |
-| version | 未说明 | ✅ 空 | ✅ 空（加规则后，见下） |
-| publish_date | 2018-12 | ❌ 空 | ✅ 2018-12-13 |
+| version | not stated | ✅ empty | ✅ empty (after the rule below) |
+| publish_date | 2018-12 | ❌ empty | ✅ 2018-12-13 |
 | doc_status | final | ✅ final | ✅ final |
 | topics | data integrity, CGMP, pharmaceutical quality | ✅ | ✅ |
 
-## 结论
+## Conclusions
 
-- **两个站点都是调优后的 Crawl4AI 更干净**：ICH 上它是唯一拿到正文的；FDA 上同样完整，噪声行从 18 降到 3，总长度约为 Firecrawl 的三分之一。
-- **差距主要来自按站点调优，而不是工具本身**：未调优的 Crawl4AI 在 ICH 上和 Firecrawl 一样失败，在 FDA 上纯链接行更多。Firecrawl 也有 `waitFor`、`includeTags` 等选项，本次为不消耗 credits 没有调优重跑，所以这不是 Firecrawl 的最佳水平。
-- **元数据**：Nova Lite + 同一 schema 在两个页面都是 7/7；Firecrawl 是 5/7 和 6/7。过程中修掉的问题：
-  - 图片 URL 里的日期（`/files/2019-05/x.png`）被当作发布日期 → 抽取前把图片替换成 alt 文本；
-  - 模型用 "N/A" 填空字段 → 丢弃占位值；
-  - 模型把 "Final Guidance" 填进 version → 不含数字的 version 丢弃（修订号通常带数字，如 R2、Rev. 1）；
-  - 提示词补充：version 只写修订号；只有页面明确说明时才填 doc_status 和日期。该提示词也用于 Firecrawl（重新部署后生效）。
-- **资源**：Crawl4AI 本地每页约 5–10 秒，峰值内存约 0.8–0.9 GB（Chromium）。Fargate 任务默认 2 vCPU / 4 GB，足够单并发抓取。
+- **Tuned Crawl4AI is cleaner on both sites**: on ICH it is the only one that got the content; on FDA it is just as complete, noise lines drop from 18 to 3, and the total length is about a third of Firecrawl's.
+- **The gap comes mostly from per-site tuning, not from the tool**: untuned Crawl4AI fails on ICH just like Firecrawl, and has more link-only lines on FDA. Firecrawl has options such as `waitFor` and `includeTags` too; it was not tuned and rerun here, to spend no credits, so this is not Firecrawl at its best.
+- **Metadata**: Nova Lite with the same schema scores 7/7 on both pages; Firecrawl scores 5/7 and 6/7. Problems fixed along the way:
+  - a date in an image URL (`/files/2019-05/x.png`) was taken as the publish date → images are replaced by their alt text before extraction;
+  - the model filled empty fields with "N/A" → placeholder values are dropped;
+  - the model put "Final Guidance" into version → a version without a digit is dropped (revision labels usually carry one, such as R2 or Rev. 1);
+  - prompt additions: version holds only the revision label; doc_status and dates are filled only when the page states them. The same prompt is used for Firecrawl (effective after a redeploy).
+- **Resources**: locally, Crawl4AI takes about 5–10 seconds per page with a peak of about 0.8–0.9 GB (Chromium). The Fargate task's default of 2 vCPU / 4 GB is enough for one crawl at a time.
 
-## Bedrock 成本（本次对比）
+## Bedrock cost (this comparison)
 
-3 次完整运行加 1 次可用性测试，共约 8.5k 输入 token、0.5k 输出 token。按 Nova Lite 约 $0.06 / 百万输入 token、$0.24 / 百万输出 token 计，约 **$0.0006**。每页约 1.3k 输入、80 输出 token，即约 $0.0001 / 页。
+3 full runs plus 1 availability test used about 8.5k input tokens and 0.5k output tokens in total. At about $0.06 per million input tokens and $0.24 per million output tokens for Nova Lite, that is about **$0.0006**. Each page takes about 1.3k input and 80 output tokens, about $0.0001 per page.
 
-## 推荐配置
+## Recommended settings
 
 ```yaml
 sites:
   - id: ich-guidelines
     collector: crawl4ai
     crawl4ai:
-      wait_for: "css:article.page h1"   # Angular：等正文渲染
-      target_elements: ["article.page"] # 只要正文，丢掉导航和 cookie 提示
-      markdown: raw                     # 已经限定范围，不再剪枝
+      wait_for: "css:article.page h1"   # Angular: wait for the content to render
+      target_elements: ["article.page"] # content only, without navigation and the cookie notice
+      markdown: raw                     # already scoped, no pruning
   - id: fda-data-integrity
     collector: crawl4ai
     crawl4ai:
@@ -109,19 +111,19 @@ sites:
       markdown: raw
 ```
 
-- `target_elements` 只影响生成 Markdown 的范围，深度抓取仍会跟随页面其他位置的链接（`css_selector` 会连链接一起裁掉，不要用）。
-- 已经用 `target_elements` 限定范围时用 `markdown: raw`：在 FDA 上，剪枝（fit）会把标题和案卷号行删掉。
-- `remove_overlay_elements` 默认关闭：在 fda.gov 上它会把正文一起删掉。cookie 提示用 `target_elements` 排除。
-- 元数据抽取：Fargate 部署时加 `-c extract_model_id=us.amazon.nova-lite-v1:0`（容器得到 `EXTRACT_MODEL_ID`，任务角色只获得该模型的 `bedrock:InvokeModel`）；本地 CLI 用 `--extract-model`。生命周期 `status` 仍由流水线决定，页面自述状态写入 `doc_status`。
+- `target_elements` only limits what becomes Markdown; deep crawling still follows links elsewhere on the page (`css_selector` cuts the links too, so do not use it).
+- Use `markdown: raw` once `target_elements` scopes the page: on FDA, pruning (fit) removes the title and docket lines.
+- `remove_overlay_elements` is off by default: on fda.gov it removes the content too. Exclude the cookie notice with `target_elements`.
+- Metadata extraction: deploy Fargate with `-c extract_model_id=us.amazon.nova-lite-v1:0` (the container gets `EXTRACT_MODEL_ID`, and the task role gets `bedrock:InvokeModel` on that model only); locally, use `--extract-model` with the CLI. The lifecycle `status` is still decided by the pipeline; the status a page states about itself goes into `doc_status`.
 
-## 切换到 collector=crawl4ai
+## Switching to collector=crawl4ai
 
-冒烟站点已切换为 `collector: crawl4ai`（Fargate，镜像由 CodeBuild 构建，`-c collector_image=ecr`），并端到端验证：scheduler → Fargate 任务 → `raw/` → process → `kb/`（旧的 Firecrawl 版本移到 `archive/`）→ 增量同步（新增 2、删除 2）→ Retrieve 只返回新的 Crawl4AI 版本，返回内容中没有导航行。
+The smoke sites now use `collector: crawl4ai` (Fargate, image built by CodeBuild, `-c collector_image=ecr`), verified end to end: scheduler → Fargate task → `raw/` → process → `kb/` (the old Firecrawl versions moved to `archive/`) → incremental sync (2 added, 2 deleted) → Retrieve returns only the new Crawl4AI versions, with no navigation lines in the results.
 
-仍需注意：
+Still to keep in mind:
 
-1. **没有变更检测**：Crawl4AI 没有 Firecrawl 的 changeTracking，每次抓取都会重写 `raw/`；`process` 按内容哈希跳过未变化的页面，知识库不会重复 embedding，但每页每次会多一次 S3 写入和一次 Lambda 调用。
-2. **每个站点要单独调选择器**：未调优时 ICH 拿不到正文。新站点加入前先在本地跑一遍 `scripts/compare_collectors.py` 或 dry run 检查输出。站点设置打包在镜像里，改动后要重新构建镜像。
-3. **FDA 评论区**：FDA 指南页底部的 "Submit Comments" 一段（评论方式和邮寄地址）仍在正文里。它和案卷号在同一个 `div.inset-column` 类下，要去掉需要更精确的选择器，尚未处理。
-4. **标题后缀**：抽取的 FDA 标题带 " | FDA"（来自网页 `<title>`），检索不受影响，必要时可在抽取后去掉站点后缀。
-5. **中国区**：若最终部署在中国区，那里没有 Bedrock，LLM 抽取需要换成可用的模型服务；采集本身不受影响。
+1. **No change detection**: Crawl4AI has no equivalent of Firecrawl's changeTracking, so every crawl rewrites `raw/`. `process` skips unchanged pages by content hash, so the knowledge base embeds nothing twice, but each page costs one more S3 write and one Lambda invocation per crawl.
+2. **Each site needs its own selectors**: untuned, ICH yields no content. Before adding a site, run `scripts/compare_collectors.py` or a dry run locally and check the output. Site settings are baked into the image, so rebuild the image after changing them.
+3. **FDA comment section**: the "Submit Comments" paragraph at the bottom of FDA guidance pages (how to comment, mailing address) is still in the content. It sits under the same `div.inset-column` class as the docket number; removing it needs a more precise selector, not done yet.
+4. **Title suffix**: the extracted FDA title carries " | FDA" (from the page `<title>`). Retrieval is not affected; the site suffix could be stripped after extraction if needed.
+5. **China Regions**: if the final deployment is in a China Region, there is no Bedrock there, so LLM extraction needs another available model service; collection itself is not affected.

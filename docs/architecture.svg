@@ -32,7 +32,7 @@
 <use href="#g-vpc" x="650" y="476" width="32" height="32"/>
 <text x="690" y="497" font-size="14" font-weight="400" fill="#232F3E" text-anchor="start">VPC</text>
 <rect x="88" y="640" width="304" height="150" fill="none" stroke="#7D8998" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="124" y="661" font-size="14" font-weight="400" fill="#545B64" text-anchor="start">使用方</text>
+<text x="124" y="661" font-size="14" font-weight="400" fill="#545B64" text-anchor="start">Consumers</text>
 <polyline points="153,430 242,430" fill="none" stroke="#232F3E" stroke-width="1.6" marker-end="url(#arrow)"/>
 <polyline points="298,430 387,430" fill="none" stroke="#232F3E" stroke-width="1.6" marker-end="url(#arrow)"/>
 <polyline points="443,430 532,430" fill="none" stroke="#232F3E" stroke-width="1.6" marker-end="url(#arrow)"/>
@@ -54,81 +54,81 @@
 <polyline points="905,815 905,867" fill="none" stroke="#232F3E" stroke-width="1.6" marker-end="url(#arrow)"/>
 <polyline points="717,895 618,895" fill="none" stroke="#232F3E" stroke-width="1.6" marker-end="url(#arrow)"/>
 <polyline points="590,867 590,743" fill="none" stroke="#232F3E" stroke-width="1.6" marker-end="url(#arrow)"/>
-<text x="552" y="200" font-size="12" font-weight="400" fill="#545B64" text-anchor="end" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">提交爬取（带 webhook）</text>
-<text x="943" y="200" font-size="12" font-weight="400" fill="#545B64" text-anchor="start" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">逐页回调</text>
-<text x="753" y="162" font-size="12" font-weight="400" fill="#545B64" text-anchor="start" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">抓取</text>
+<text x="552" y="200" font-size="12" font-weight="400" fill="#545B64" text-anchor="end" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">submit crawl (with webhook)</text>
+<text x="943" y="200" font-size="12" font-weight="400" fill="#545B64" text-anchor="start" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">per-page callback</text>
+<text x="753" y="162" font-size="12" font-weight="400" fill="#545B64" text-anchor="start" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">fetch</text>
 <text x="624" y="525" font-size="12" font-weight="400" fill="#545B64" text-anchor="end" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ecs:RunTask</text>
-<text x="753" y="370" font-size="12" font-weight="400" fill="#545B64" text-anchor="start" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">抓取</text>
-<text x="960" y="540" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">直接写入 raw/</text>
+<text x="753" y="370" font-size="12" font-weight="400" fill="#545B64" text-anchor="start" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">fetch</text>
+<text x="960" y="540" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">writes raw/ directly</text>
 <text x="1235" y="580" font-size="12" font-weight="400" fill="#545B64" text-anchor="start" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ObjectCreated *.md</text>
-<text x="768" y="707" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">增量同步</text>
-<text x="477" y="707" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Retrieve + 元数据过滤</text>
+<text x="768" y="707" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">incremental sync</text>
+<text x="477" y="707" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Retrieve + filters</text>
 <use href="#scheduler" x="97" y="402" width="56" height="56"/>
 <text x="125" y="476" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Amazon EventBridge</text>
 <text x="125" y="492" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Scheduler</text>
-<text x="125" y="508" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">每天 02:00（可关闭）</text>
+<text x="125" y="508" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">daily at 02:00 (can be off)</text>
 <use href="#lambda" x="242" y="402" width="56" height="56"/>
 <text x="270" y="476" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Lambda: scheduler</text>
-<text x="270" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">挑出到期站点</text>
+<text x="270" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">picks the sites due</text>
 <use href="#sqs" x="387" y="402" width="56" height="56"/>
 <text x="415" y="476" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Amazon SQS</text>
-<text x="415" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">sites 队列 + DLQ</text>
+<text x="415" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">sites queue + DLQ</text>
 <use href="#lambda" x="532" y="402" width="56" height="56"/>
 <text x="560" y="476" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Lambda: submit</text>
-<text x="560" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">按采集器路由</text>
+<text x="560" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">routes by collector</text>
 <use href="#saas" x="717" y="78" width="56" height="56"/>
 <text x="745" y="52" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Firecrawl SaaS</text>
 <text x="745" y="68" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">/v2/crawl · /v2/scrape</text>
 <use href="#globe" x="717" y="182" width="56" height="56"/>
-<text x="783" y="207" font-size="14" font-weight="600" fill="#232F3E" text-anchor="start">公开网站</text>
-<text x="783" y="223" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">站点清单中的站点</text>
+<text x="783" y="207" font-size="14" font-weight="600" fill="#232F3E" text-anchor="start">Public websites</text>
+<text x="783" y="223" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">sites in the site list</text>
 <use href="#fargate" x="717" y="520" width="56" height="56"/>
 <text x="745" y="594" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">AWS Fargate: Crawl4AI</text>
-<text x="745" y="610" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">可选 · 中国区站点</text>
+<text x="745" y="610" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">optional · China sites</text>
 <use href="#apigw" x="907" y="402" width="56" height="56"/>
 <text x="935" y="476" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Amazon API Gateway</text>
 <text x="935" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">HTTP API · POST /firecrawl</text>
 <use href="#lambda" x="1052" y="402" width="56" height="56"/>
 <text x="1080" y="476" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Lambda: webhook</text>
-<text x="1080" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">校验 HMAC 签名</text>
+<text x="1080" y="492" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">verifies HMAC signature</text>
 <use href="#bucket" x="1197" y="402" width="56" height="56"/>
 <text x="1263" y="419" font-size="14" font-weight="600" fill="#232F3E" text-anchor="start">S3 raw/</text>
 <text x="1263" y="435" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">md + sidecar</text>
-<text x="1263" y="451" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">开启版本控制</text>
+<text x="1263" y="451" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">versioned</text>
 <use href="#lambda" x="1197" y="687" width="56" height="56"/>
 <text x="1263" y="704" font-size="14" font-weight="600" fill="#232F3E" text-anchor="start">Lambda: process</text>
-<text x="1263" y="720" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">哈希 / 去重</text>
-<text x="1263" y="736" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">版本迁移</text>
+<text x="1263" y="720" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">hash / dedupe</text>
+<text x="1263" y="736" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">moves versions</text>
 <use href="#bucket" x="917" y="687" width="56" height="56"/>
 <text x="945" y="761" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">S3 kb/</text>
-<text x="945" y="777" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">只有当前版本</text>
+<text x="945" y="777" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">current versions only</text>
 <use href="#bedrock" x="562" y="687" width="56" height="56"/>
 <text x="590" y="661" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Amazon Bedrock Knowledge Bases</text>
-<text x="590" y="677" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">托管 KB · S3 数据源 kb/</text>
+<text x="590" y="677" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">managed KB · S3 source kb/</text>
 <use href="#quick" x="142" y="682" width="56" height="56"/>
 <text x="170" y="756" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Amazon Quick</text>
 <use href="#client" x="282" y="682" width="56" height="56"/>
-<text x="310" y="756" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">应用 / Agent</text>
+<text x="310" y="756" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Apps / agents</text>
 <use href="#bucket" x="1197" y="867" width="56" height="56"/>
 <text x="1263" y="892" font-size="14" font-weight="600" fill="#232F3E" text-anchor="start">S3 archive/</text>
-<text x="1263" y="908" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">被替代或撤回的版本</text>
+<text x="1263" y="908" font-size="12" font-weight="400" fill="#545B64" text-anchor="start">superseded or withdrawn</text>
 <use href="#ddb" x="1037" y="867" width="56" height="56"/>
 <text x="1065" y="941" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Amazon DynamoDB</text>
-<text x="1065" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">versions 表</text>
+<text x="1065" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">versions table</text>
 <use href="#sns" x="877" y="867" width="56" height="56"/>
 <text x="905" y="941" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Amazon SNS</text>
-<text x="905" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">状态变更通知</text>
+<text x="905" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">status changes</text>
 <use href="#sqs" x="717" y="867" width="56" height="56"/>
 <text x="745" y="941" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Amazon SQS</text>
-<text x="745" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">ingest 队列</text>
-<text x="745" y="973" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">5 分钟批窗口</text>
+<text x="745" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">ingest queue</text>
+<text x="745" y="973" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">5-minute batch window</text>
 <use href="#lambda" x="562" y="867" width="56" height="56"/>
 <text x="590" y="941" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">Lambda: ingest</text>
 <text x="590" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">StartIngestionJob</text>
 <use href="#secrets" x="212" y="867" width="56" height="56"/>
 <text x="240" y="941" font-size="14" font-weight="600" fill="#232F3E" text-anchor="middle">AWS Secrets Manager</text>
-<text x="240" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">Firecrawl API key 与 webhook secret</text>
-<text x="240" y="973" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">submit / webhook 读取</text>
+<text x="240" y="957" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">Firecrawl API key + webhook secret</text>
+<text x="240" y="973" font-size="12" font-weight="400" fill="#545B64" text-anchor="middle">read by submit / webhook</text>
 <circle cx="89" cy="396" r="12" fill="#232F3E"/>
 <text x="89" y="401" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
 <circle cx="524" cy="396" r="12" fill="#232F3E"/>
