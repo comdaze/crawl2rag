@@ -135,6 +135,54 @@ rt.retrieve(
 )
 ```
 
+### 4. Search page on AWS Amplify (optional)
+
+`web/search/` is a small search page for the knowledge base: a static page (`public/`) and a Node.js API (`server.mjs`) that calls Retrieve and reads the facet values (agency, category) from the `kb/` sidecars. It is hosted on AWS Amplify Gen 3 with the Node.js adapter (`/api/*` goes to the server, the rest is static) and is gated with IAM Identity Center sign-in. The browser never gets AWS credentials: the server runs with an IAM role that may only call Retrieve on this knowledge base and read `kb/`.
+
+Run it locally first (Node.js 22 or later, your AWS credentials; listens on 127.0.0.1:8765):
+
+```bash
+cd web/search && npm ci
+printf 'KB_ID=%s\nKB_BUCKET=%s\nKB_REGION=%s\nAWS_PROFILE=%s\n' "$KB_ID" "$BUCKET_NAME" us-east-1 <profile> > .env.local
+npm run dev
+```
+
+Deploy (a recent AWS CLI v2 with `aws amplifygen3`). Amplify Gen 3 has no typed integration for knowledge bases, so the app uses a `custom` integration, which needs the environments in `full` role-permissions mode. Create a least-privilege role per environment first, so the app never runs with the `PowerUserAccess` role that `create` makes:
+
+```bash
+cd web/search
+APP=crawl2rag-search ACCOUNT_ID=123456789012 REGION=us-east-1
+for ENV in preview production; do
+  for f in trust-policy permissions-policy; do
+    sed -e "s/__ACCOUNT_ID__/${ACCOUNT_ID}/g" -e "s/__REGION__/${REGION}/g" -e "s/__APP__/${APP}/g" \
+        -e "s/__ENV__/${ENV}/g" -e "s/__KB_ID__/${KB_ID}/g" -e "s/__BUCKET__/${BUCKET_NAME}/g" iam/${f}.json > /tmp/${f}-${ENV}.json
+  done
+  aws iam create-role --role-name ${APP}-${ENV}-amplify --assume-role-policy-document file:///tmp/trust-policy-${ENV}.json
+  aws iam put-role-policy --role-name ${APP}-${ENV}-amplify --policy-name ${APP} --policy-document file:///tmp/permissions-policy-${ENV}.json
+done
+aws amplifygen3 create --name ${APP} --role-permissions-mode full
+for ENV in preview production; do
+  aws amplifygen3 env edit --env ${ENV} --role-arn arn:aws:iam::${ACCOUNT_ID}:role/${APP}-${ENV}-amplify
+done
+aws amplifygen3 integration connect custom --name crawl2rag_kb --arn arn:aws:bedrock:${REGION}:${ACCOUNT_ID}:knowledge-base/${KB_ID} \
+  --integ-env-var KB_ID=${KB_ID} --integ-env-var KB_BUCKET=${BUCKET_NAME} --integ-env-var KB_REGION=${REGION} -e preview -e production
+```
+
+Then gate the environments with IAM Identity Center and deploy:
+
+```bash
+aws amplifygen3 access-control edit --type team --instance-arn <identity-center-instance-arn> --group-id <group-id>
+# per environment (preview, then production with -e production / --env production):
+#   1. deploy a placeholder, 2. enable access control, 3. deploy web/search/
+aws amplifygen3 access-control enable --env preview --scope all
+aws amplifygen3 deploy                  # from web/search/; preview, prints the URL
+```
+
+- `access-control enable` fails with `ENABLE_FAILED` until the environment has a deployment. To keep the real page from ever being public, first deploy a one-file static placeholder to the environment: a folder with `public/index.html` and an `amplify.jsonc` of `{"name": "<app>", "deploy": {"install": "true", "build": "true", "output_directory": "public"}}`, deployed from that folder. Then enable access control and deploy `web/search/`. Production is served at `<app>.amplify.app`.
+- `access-control edit --type team` looks up the Identity Center instance by itself; if it reports that none was found, pass `--instance-arn` and `--group-id`. Only members of that group can sign in. The group needs no permission sets.
+- Once each environment uses its own role (`aws amplifygen3 env get -e <env>` shows `EnvironmentRoleArn`), the `PowerUserAccess` roles that `create` made are unused, and you can delete them.
+- Turn on access logs with `aws amplifygen3 logs-config edit --access-log-cwl-sampling-rate 100 -e <env>`.
+
 ## Adding a site
 
 1. Add an entry to the site list (for example `config/sites.yaml`):

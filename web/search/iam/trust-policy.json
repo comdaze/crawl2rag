@@ -1,0 +1,16 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "amplifygen3.amazonaws.com" },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": {
+          "aws:SourceAccount": "__ACCOUNT_ID__",
+          "aws:SourceArn": "arn:aws:amplifygen3:__REGION__:__ACCOUNT_ID__:app/__APP__/environment/__ENV__"
+        }
+      }
+    }
+  ]
+}

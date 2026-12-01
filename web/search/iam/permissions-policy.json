@@ -1,0 +1,48 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PushLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": [
+        "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/aws/amplifygen3/__APP__/build:log-stream:*",
+        "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/aws/amplifygen3/__APP__/__ENV__/runtime-logs.local:log-stream:*"
+      ]
+    },
+    {
+      "Sid": "CreateLogGroups",
+      "Effect": "Allow",
+      "Action": "logs:CreateLogGroup",
+      "Resource": [
+        "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/aws/amplifygen3/__APP__/build:*",
+        "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/aws/amplifygen3/__APP__/__ENV__/runtime-logs.local:*"
+      ]
+    },
+    {
+      "Sid": "CacheInvalidation",
+      "Effect": "Allow",
+      "Action": ["amplifygen3:StartCacheRevalidation", "amplifygen3:ResetCache"],
+      "Resource": "arn:aws:amplifygen3:__REGION__:__ACCOUNT_ID__:app/__APP__/environment/__ENV__/deployment/*"
+    },
+    {
+      "Sid": "KnowledgeBaseRetrieve",
+      "Effect": "Allow",
+      "Action": "bedrock:Retrieve",
+      "Resource": "arn:aws:bedrock:__REGION__:__ACCOUNT_ID__:knowledge-base/__KB_ID__"
+    },
+    {
+      "Sid": "ListKbPrefix",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::__BUCKET__",
+      "Condition": { "StringLike": { "s3:prefix": ["kb/", "kb/*"] } }
+    },
+    {
+      "Sid": "ReadKbObjects",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::__BUCKET__/kb/*"
+    }
+  ]
+}

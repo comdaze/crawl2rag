@@ -1,0 +1,19 @@
+{
+  "name": "crawl2rag-search",
+  "private": true,
+  "description": "Search page for the crawl2rag Bedrock knowledge base, hosted on Amplify Gen 3",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "LOCAL=1 node --env-file-if-exists=.env.local server.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-agent-runtime": "^3.1182.0",
+    "@aws-sdk/client-s3": "^3.1182.0"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nodejs": "1.0.0"
+  }
+}

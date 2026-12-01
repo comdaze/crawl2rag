@@ -136,6 +136,54 @@ rt.retrieve(
 )
 ```
 
+### 4. 在 AWS Amplify 上托管检索页（可选）
+
+`web/search/` 是一个知识库检索页：静态页面（`public/`）加一个 Node.js API（`server.mjs`），API 调用 Retrieve，并从 `kb/` 的 sidecar 读取筛选项（机构、类别）。它托管在 AWS Amplify Gen 3 上，用 Node.js adapter（`/api/*` 交给服务端，其余是静态文件），访问前要通过 IAM Identity Center 登录。浏览器拿不到 AWS 凭证：服务端用的 IAM 角色只能对这个知识库调用 Retrieve、读取 `kb/`。
+
+先在本地运行（Node.js 22 或更高，使用你自己的 AWS 凭证，监听 127.0.0.1:8765）：
+
+```bash
+cd web/search && npm ci
+printf 'KB_ID=%s\nKB_BUCKET=%s\nKB_REGION=%s\nAWS_PROFILE=%s\n' "$KB_ID" "$BUCKET_NAME" us-east-1 <profile> > .env.local
+npm run dev
+```
+
+部署（需要带 `aws amplifygen3` 的较新 AWS CLI v2）。Amplify Gen 3 没有知识库的内置集成，所以应用用 `custom` 集成，环境必须是 `full` 权限模式。先给每个环境建一个最小权限角色，这样应用永远不会用 `create` 自动生成的 `PowerUserAccess` 角色运行：
+
+```bash
+cd web/search
+APP=crawl2rag-search ACCOUNT_ID=123456789012 REGION=us-east-1
+for ENV in preview production; do
+  for f in trust-policy permissions-policy; do
+    sed -e "s/__ACCOUNT_ID__/${ACCOUNT_ID}/g" -e "s/__REGION__/${REGION}/g" -e "s/__APP__/${APP}/g" \
+        -e "s/__ENV__/${ENV}/g" -e "s/__KB_ID__/${KB_ID}/g" -e "s/__BUCKET__/${BUCKET_NAME}/g" iam/${f}.json > /tmp/${f}-${ENV}.json
+  done
+  aws iam create-role --role-name ${APP}-${ENV}-amplify --assume-role-policy-document file:///tmp/trust-policy-${ENV}.json
+  aws iam put-role-policy --role-name ${APP}-${ENV}-amplify --policy-name ${APP} --policy-document file:///tmp/permissions-policy-${ENV}.json
+done
+aws amplifygen3 create --name ${APP} --role-permissions-mode full
+for ENV in preview production; do
+  aws amplifygen3 env edit --env ${ENV} --role-arn arn:aws:iam::${ACCOUNT_ID}:role/${APP}-${ENV}-amplify
+done
+aws amplifygen3 integration connect custom --name crawl2rag_kb --arn arn:aws:bedrock:${REGION}:${ACCOUNT_ID}:knowledge-base/${KB_ID} \
+  --integ-env-var KB_ID=${KB_ID} --integ-env-var KB_BUCKET=${BUCKET_NAME} --integ-env-var KB_REGION=${REGION} -e preview -e production
+```
+
+然后用 IAM Identity Center 给环境加登录，再部署：
+
+```bash
+aws amplifygen3 access-control edit --type team --instance-arn <identity-center-instance-arn> --group-id <group-id>
+# 每个环境（先 preview，再用 -e production / --env production 做 production）：
+#   1. 部署占位页，2. 开启访问控制，3. 部署 web/search/
+aws amplifygen3 access-control enable --env preview --scope all
+aws amplifygen3 deploy                  # 在 web/search/ 下运行；部署到 preview，输出访问 URL
+```
+
+- 环境还没有任何部署时，`access-control enable` 会失败（`ENABLE_FAILED`）。为了让真实页面从不公开，先给环境部署一个只有一个文件的静态占位页：一个文件夹，里面放 `public/index.html` 和内容为 `{"name": "<app>", "deploy": {"install": "true", "build": "true", "output_directory": "public"}}` 的 `amplify.jsonc`，在这个文件夹里部署。然后开启访问控制，再部署 `web/search/`。production 的地址是 `<app>.amplify.app`。
+- `access-control edit --type team` 会自己查找 Identity Center 实例；如果提示找不到，就传 `--instance-arn` 和 `--group-id`。只有这个组里的用户能登录，组不需要分配权限集。
+- 每个环境都换成自己的角色后（`aws amplifygen3 env get -e <env>` 里的 `EnvironmentRoleArn`），`create` 生成的 `PowerUserAccess` 角色就不再使用，可以删除。
+- 开启访问日志：`aws amplifygen3 logs-config edit --access-log-cwl-sampling-rate 100 -e <env>`。
+
 ## 添加站点
 
 1. 在站点清单（如 `config/sites.yaml`）加一项：

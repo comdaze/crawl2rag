@@ -1,0 +1,10 @@
+// Amplify Gen 3 app: static page in public/, Node.js API for /api/* in server.mjs.
+// The API's configuration (KB_ID, KB_BUCKET, KB_REGION) comes from the crawl2rag_kb integration.
+{
+  "name": "crawl2rag-search",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint server.mjs --route /api --static-dir public",
+    "output_directory": ".amplify"
+  }
+}
