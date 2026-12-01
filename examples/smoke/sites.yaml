@@ -1,6 +1,9 @@
 # Two small public pages for an end-to-end smoke test (about 5 pages each at most).
+# Collected with Crawl4AI on Fargate (settings tuned in docs/collector-comparison.md).
 # Deploy with -c sites_config=examples/smoke/sites.yaml -c schedule_enabled=false
-# and trigger the scheduler manually with {"force": true}.
+#   -c enable_fargate=true -c collector_image=ecr -c extract_model_id=us.amazon.nova-lite-v1:0,
+# build the image with scripts/build_collector_image.py, then trigger the scheduler
+# manually with {"force": true}.
 version: 1
 defaults:
   max_depth: 1
@@ -13,7 +16,7 @@ sites:
     url: https://www.ich.org/page/ich-guidelines
     category: regulation-guidance
     priority: P0
-    collector: firecrawl
+    collector: crawl4ai
     exclude_paths: [".*\\.xml$"]
     static_metadata:
       agency: ICH
@@ -28,7 +31,7 @@ sites:
     url: https://www.fda.gov/regulatory-information/search-fda-guidance-documents/data-integrity-and-compliance-drug-cgmp-questions-and-answers
     category: regulation-guidance
     priority: P0
-    collector: firecrawl
+    collector: crawl4ai
     exclude_paths: [".*\\.xml$"]
     static_metadata:
       agency: FDA

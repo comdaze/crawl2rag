@@ -1,3 +1,5 @@
+import pathlib
+
 import pytest
 
 cdk = pytest.importorskip("aws_cdk")
@@ -71,3 +73,36 @@ def test_fargate_extraction_flag():
     assert "foundation-model/amazon.nova-lite-v1:0" in body and "bedrock:InvokeModel" in body
     plain = Template.from_stack(Crawl2RagStack(cdk.App(context={"aws:cdk:bundling-stacks": [], "enable_fargate": "true"}), "NoExtract"))
     assert "EXTRACT_MODEL_ID" not in json.dumps(plain.to_json())
+
+
+def test_collector_image_from_ecr_needs_no_docker():
+    import json
+
+    app = cdk.App(context={"aws:cdk:bundling-stacks": [], "enable_fargate": "true", "collector_image": "ecr"})
+    template = Template.from_stack(Crawl2RagStack(app, "WithEcr"))
+    app.synth()
+    manifest = json.loads((pathlib.Path(app.outdir) / "WithEcr.assets.json").read_text())
+    assert manifest.get("dockerImages", {}) == {}  # no local image build
+    template.has_resource_properties("AWS::ECR::Repository", {
+        "ImageScanningConfiguration": {"ScanOnPush": True},
+        "LifecyclePolicy": Match.object_like({"LifecyclePolicyText": Match.string_like_regexp('"countNumber":3')}),
+    })
+    template.has_resource_properties("AWS::CodeBuild::Project", {"Environment": Match.object_like({
+        "Type": "ARM_CONTAINER", "ComputeType": "BUILD_GENERAL1_SMALL", "PrivilegedMode": True})})
+    template.has_resource_properties("AWS::S3::Bucket", {"LifecycleConfiguration": {"Rules": Match.array_with([
+        Match.object_like({"Id": "build-sources", "Prefix": "build/", "ExpirationInDays": 1})])}})
+    task = next(iter(template.find_resources("AWS::ECS::TaskDefinition").values()))
+    assert "CollectorRepo" in json.dumps(task["Properties"]["ContainerDefinitions"][0]["Image"])
+
+
+def test_no_ecr_resources_by_default(template):
+    template.resource_count_is("AWS::ECR::Repository", 0)
+    template.resource_count_is("AWS::CodeBuild::Project", 0)
+
+
+def test_submit_can_tag_tasks_it_runs():
+    import json
+
+    app = cdk.App(context={"aws:cdk:bundling-stacks": [], "enable_fargate": "true", "collector_image": "ecr"})
+    body = json.dumps(Template.from_stack(Crawl2RagStack(app, "TagRun")).find_resources("AWS::IAM::Policy"))
+    assert '"ecs:TagResource"' in body and '"ecs:CreateAction": "RunTask"' in body

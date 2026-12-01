@@ -24,7 +24,9 @@ from aws_cdk import (
 )
 from aws_cdk import aws_apigatewayv2 as apigw
 from aws_cdk import aws_apigatewayv2_integrations as apigw_integrations
+from aws_cdk import aws_codebuild as codebuild
 from aws_cdk import aws_dynamodb as ddb
+from aws_cdk import aws_ecr as ecr
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ecs as ecs
 from aws_cdk import aws_iam as iam
@@ -71,6 +73,9 @@ class Crawl2RagStack(Stack):
                 s3.LifecycleRule(id="raw-history", prefix="raw/",
                                  noncurrent_version_expiration=Duration.days(365)),
                 s3.LifecycleRule(abort_incomplete_multipart_upload_after=Duration.days(7)),
+                # CodeBuild source zips for the collector image (scripts/build_collector_image.py).
+                s3.LifecycleRule(id="build-sources", prefix="build/", expiration=Duration.days(1),
+                                 noncurrent_version_expiration=Duration.days(1)),
             ],
         )
         table = ddb.TableV2(
@@ -226,6 +231,7 @@ class Crawl2RagStack(Stack):
             subnet_configuration=[ec2.SubnetConfiguration(name="public", subnet_type=ec2.SubnetType.PUBLIC)],
         ))
         cluster = ecs.Cluster(self, "Cluster", vpc=vpc, container_insights_v2=ecs.ContainerInsights.ENABLED)
+        image = self._collector_image(bucket, sites_file, schema_file)
         task = ecs.FargateTaskDefinition(
             self, "Crawl4aiTask", cpu=2048, memory_limit_mib=4096,
             runtime_platform=ecs.RuntimePlatform(cpu_architecture=ecs.CpuArchitecture.ARM64,
@@ -234,11 +240,7 @@ class Crawl2RagStack(Stack):
         container = task.add_container(
             "crawler",
             container_name="crawler",
-            image=ecs.ContainerImage.from_asset(
-                str(ROOT), file="docker/crawl4ai.Dockerfile",
-                build_args={"SITES_FILE": sites_file, "SCHEMA_FILE": schema_file},
-                exclude=[".venv", ".git", "cdk.out", "tests", ".env", "*.xlsx"],
-            ),
+            image=image,
             environment={
                 "SITES_CONFIG": "/app/config/sites.yaml",
                 "METADATA_SCHEMA": "/app/config/metadata_schema.json",
@@ -269,3 +271,73 @@ class Crawl2RagStack(Stack):
         submit_fn.add_environment("ECS_SECURITY_GROUP_IDS", security_group.security_group_id)
         submit_fn.add_environment("ECS_ASSIGN_PUBLIC_IP", "ENABLED")
         task.grant_run(submit_fn)
+        # RunTask is called with tags (site_id), which needs ecs:TagResource on the new task.
+        submit_fn.add_to_role_policy(iam.PolicyStatement(
+            actions=["ecs:TagResource"],
+            resources=[f"arn:{self.partition}:ecs:{self.region}:{self.account}:task/{cluster.cluster_name}/*"],
+            conditions={"StringEquals": {"ecs:CreateAction": "RunTask"}},
+        ))
+
+    def _collector_image(self, bucket: s3.Bucket, sites_file: str, schema_file: str) -> ecs.ContainerImage:
+        """Crawl4AI image source.
+
+        collector_image=asset (default): CDK builds the image locally at deploy (needs Docker).
+        collector_image=ecr: the task uses <repo>:<collector_image_tag> from a private ECR repo,
+        built by a CodeBuild project on ARM (scripts/build_collector_image.py). No local Docker.
+        The ECR repo and CodeBuild project only exist in ecr mode.
+        """
+        mode = self.node.try_get_context("collector_image") or "asset"
+        if mode == "asset":
+            return ecs.ContainerImage.from_asset(
+                str(ROOT), file="docker/crawl4ai.Dockerfile",
+                build_args={"SITES_FILE": sites_file, "SCHEMA_FILE": schema_file},
+                exclude=[".venv", ".git", "cdk.out", "tests", ".env", "*.xlsx"],
+            )
+        if mode != "ecr":
+            raise ValueError(f"collector_image must be 'asset' or 'ecr', not {mode!r}")
+
+        repo = ecr.Repository(
+            self, "CollectorRepo",
+            image_scan_on_push=True,
+            removal_policy=RemovalPolicy.DESTROY, empty_on_delete=True,  # images are rebuildable
+            lifecycle_rules=[ecr.LifecycleRule(description="keep the last 3 images", max_image_count=3)],
+        )
+        build_logs = logs.LogGroup(self, "CollectorBuildLogs", retention=logs.RetentionDays.ONE_WEEK,
+                                   removal_policy=RemovalPolicy.DESTROY)
+        project = codebuild.Project(
+            self, "CollectorImageBuild",
+            description="crawl2rag: build the Crawl4AI collector image (arm64) and push it to ECR",
+            source=codebuild.Source.s3(bucket=bucket, path="build/source.zip"),
+            environment=codebuild.BuildEnvironment(
+                build_image=codebuild.LinuxArmBuildImage.AMAZON_LINUX_2023_STANDARD_3_0,
+                compute_type=codebuild.ComputeType.SMALL,  # lowest ARM tier
+                privileged=True,  # docker build
+            ),
+            environment_variables={
+                "REPO_URI": codebuild.BuildEnvironmentVariable(value=repo.repository_uri),
+                "IMAGE_TAG": codebuild.BuildEnvironmentVariable(value="latest"),
+                "SITES_FILE": codebuild.BuildEnvironmentVariable(value=sites_file),
+                "SCHEMA_FILE": codebuild.BuildEnvironmentVariable(value=schema_file),
+            },
+            build_spec=codebuild.BuildSpec.from_object({
+                "version": "0.2",
+                "phases": {
+                    "pre_build": {"commands": [
+                        'aws ecr get-login-password --region "$AWS_DEFAULT_REGION"'
+                        ' | docker login --username AWS --password-stdin "${REPO_URI%%/*}"',
+                    ]},
+                    "build": {"commands": [
+                        'docker build --platform linux/arm64 -f docker/crawl4ai.Dockerfile'
+                        ' --build-arg SITES_FILE="$SITES_FILE" --build-arg SCHEMA_FILE="$SCHEMA_FILE"'
+                        ' -t "$REPO_URI:$IMAGE_TAG" -t "$REPO_URI:build-$CODEBUILD_BUILD_NUMBER" .',
+                    ]},
+                    "post_build": {"commands": ['docker push --all-tags "$REPO_URI"']},
+                },
+            }),
+            timeout=Duration.minutes(30),
+            logging=codebuild.LoggingOptions(cloud_watch=codebuild.CloudWatchLoggingOptions(log_group=build_logs)),
+        )
+        repo.grant_pull_push(project)
+        CfnOutput(self, "CollectorRepoUri", value=repo.repository_uri)
+        CfnOutput(self, "CollectorBuildProject", value=project.project_name)
+        return ecs.ContainerImage.from_ecr_repository(repo, tag=self.node.try_get_context("collector_image_tag") or "latest")

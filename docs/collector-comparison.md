@@ -114,10 +114,14 @@ sites:
 - `remove_overlay_elements` 默认关闭：在 fda.gov 上它会把正文一起删掉。cookie 提示用 `target_elements` 排除。
 - 元数据抽取：Fargate 部署时加 `-c extract_model_id=us.amazon.nova-lite-v1:0`（容器得到 `EXTRACT_MODEL_ID`，任务角色只获得该模型的 `bedrock:InvokeModel`）；本地 CLI 用 `--extract-model`。生命周期 `status` 仍由流水线决定，页面自述状态写入 `doc_status`。
 
-## 切换到 collector=crawl4ai 前需要解决的问题
+## 切换到 collector=crawl4ai
 
-1. **Fargate 采集器未部署**：当前栈 `enable_fargate=false`，`crawl4ai` 站点在 submit 时会被跳过。需要 `-c enable_fargate=true` 部署（新建只有公有子网、无 NAT 的 VPC，或用 `vpc_id`）。
-2. **构建镜像需要 Docker**：CDK 在部署时构建 Crawl4AI 镜像（含 Chromium，arm64）。本机没有 Docker / Finch，需要安装或改在 CodeBuild / CI 中构建。
-3. **没有变更检测**：Crawl4AI 没有 Firecrawl 的 changeTracking，每次抓取都会重写 `raw/`；`process` 按内容哈希跳过未变化的页面，知识库不会重复 embedding，但每页每次会多一次 S3 写入和一次 Lambda 调用。
-4. **每个站点要单独调选择器**：未调优时 ICH 拿不到正文。新站点加入前先在本地跑一遍 `scripts/compare_collectors.py` 或 dry run 检查输出。
+冒烟站点已切换为 `collector: crawl4ai`（Fargate，镜像由 CodeBuild 构建，`-c collector_image=ecr`），并端到端验证：scheduler → Fargate 任务 → `raw/` → process → `kb/`（旧的 Firecrawl 版本移到 `archive/`）→ 增量同步（新增 2、删除 2）→ Retrieve 只返回新的 Crawl4AI 版本，返回内容中没有导航行。
+
+仍需注意：
+
+1. **没有变更检测**：Crawl4AI 没有 Firecrawl 的 changeTracking，每次抓取都会重写 `raw/`；`process` 按内容哈希跳过未变化的页面，知识库不会重复 embedding，但每页每次会多一次 S3 写入和一次 Lambda 调用。
+2. **每个站点要单独调选择器**：未调优时 ICH 拿不到正文。新站点加入前先在本地跑一遍 `scripts/compare_collectors.py` 或 dry run 检查输出。站点设置打包在镜像里，改动后要重新构建镜像。
+3. **FDA 评论区**：FDA 指南页底部的 "Submit Comments" 一段（评论方式和邮寄地址）仍在正文里。它和案卷号在同一个 `div.inset-column` 类下，要去掉需要更精确的选择器，尚未处理。
+4. **标题后缀**：抽取的 FDA 标题带 " | FDA"（来自网页 `<title>`），检索不受影响，必要时可在抽取后去掉站点后缀。
 5. **中国区**：若最终部署在中国区，那里没有 Bedrock，LLM 抽取需要换成可用的模型服务；采集本身不受影响。

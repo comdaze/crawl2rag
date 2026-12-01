@@ -14,6 +14,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY requirements-lambda.txt .
+# libatomic1: Playwright's bundled Node driver needs it on arm64 (missing from -slim).
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir -r requirements-lambda.txt "boto3>=1.35" "crawl4ai==0.9.2" \
     && python -m playwright install --with-deps chromium
 

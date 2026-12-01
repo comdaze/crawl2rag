@@ -71,7 +71,7 @@ pytest -q
 
 ### 2. 部署到 AWS
 
-前提：Node.js（用 `npx aws-cdk`）、已配置的 AWS 凭证、已 bootstrap 的账号/区域。打包 Lambda 时默认用本机 pip 交叉安装 arm64 wheel，不需要 Docker；开启 Fargate 时构建镜像需要 Docker。
+前提：Node.js（用 `npx aws-cdk`）、已配置的 AWS 凭证、已 bootstrap 的账号/区域。打包 Lambda 时默认用本机 pip 交叉安装 arm64 wheel，不需要 Docker。开启 Fargate 时，Crawl4AI 镜像可以在本机用 Docker 构建（默认），也可以用 `-c collector_image=ecr` 改由 CodeBuild 构建（见下文），本机不需要 Docker。
 
 ```bash
 export CDK_DEFAULT_ACCOUNT=123456789012 CDK_DEFAULT_REGION=us-east-1
@@ -100,6 +100,20 @@ npx aws-cdk@2 deploy \
    ```
 
 冒烟测试：`-c sites_config=examples/smoke/sites.yaml -c schedule_enabled=false`（2 个公开页面，max_depth 1，每站最多 5 页，关闭每日调度，手动触发）。
+
+### Crawl4AI 采集器（Fargate，镜像由 CodeBuild 构建）
+
+```bash
+CTX="-c sites_config=examples/smoke/sites.yaml -c schedule_enabled=false \
+     -c enable_fargate=true -c collector_image=ecr -c extract_model_id=us.amazon.nova-lite-v1:0"
+npx aws-cdk@2 deploy Crawl2Rag $CTX --parameters KnowledgeBaseId=$KB_ID --parameters DataSourceId=$DATA_SOURCE_ID
+python scripts/build_collector_image.py --sites examples/smoke/sites.yaml   # CodeBuild ARM small → ECR :latest
+```
+
+- `collector_image=ecr` 时栈里多出一个私有 ECR 仓库（push 时扫描，生命周期只保留最近 3 个镜像）和一个 CodeBuild 项目（ARM、最小规格、构建日志保留 1 周）。源码 zip 上传到桶的 `build/`，1 天后过期。
+- 站点清单和 metadata schema 会打进镜像：修改 `sites_config` 后要重新运行构建脚本。
+- 任务只在被触发时运行（submit Lambda 调 `ecs:RunTask`），没有常驻服务。VPC 只有公有子网、没有 NAT。
+- 实测（冒烟站点）：构建约 3.4 分钟、约 $0.014，镜像压缩后约 1.1 GB；每个站点一个任务，计费约 70 秒（2 vCPU / 4 GB），约 $0.0015。
 
 可选 CDK context：`schedule_enabled=false`（关闭每日调度）、`enable_fargate=true`（Crawl4AI 采集器，默认新建只有公有子网、无 NAT 的 VPC；或 `vpc_id=vpc-...`）、`schedule_timezone`（默认 `Asia/Shanghai`，每天 02:00 运行）。
 
