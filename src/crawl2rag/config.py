@@ -13,7 +13,7 @@ from datetime import date
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -58,6 +58,30 @@ class Defaults(BaseModel):
     schedule: Schedule = Schedule.WEEKLY
 
 
+class Crawl4AIOptions(BaseModel):
+    """Per-site page handling for the Crawl4AI collector (ignored by Firecrawl).
+
+    target_elements    CSS selectors whose content becomes the Markdown. Unlike
+                       css_selector, links elsewhere on the page are still followed.
+    excluded_selector  CSS selector removed before Markdown generation (comma list).
+    wait_for           Crawl4AI wait condition, for example "css:article.page h1", for
+                       pages that render their content with JavaScript.
+    markdown           "fit" (pruned) or "raw".
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_elements: list[str] = Field(default_factory=list)
+    excluded_selector: str | None = None
+    wait_for: str | None = None
+    # Off by default: on fda.gov it removed the main content. Prefer target_elements.
+    remove_overlay_elements: bool = False
+    delay_before_return_html: float = Field(0.5, ge=0, le=30)
+    # fit = PruningContentFilter output (good for whole pages); raw = unpruned Markdown,
+    # better when target_elements already scoped the page (pruning then drops titles).
+    markdown: Literal["fit", "raw"] = "fit"
+
+
 class Site(BaseModel):
     model_config = ConfigDict(extra="forbid", use_enum_values=False)
 
@@ -76,6 +100,7 @@ class Site(BaseModel):
     access: Access = Access.PUBLIC
     # Fixed attributes copied into every document's sidecar (for example agency, region).
     static_metadata: dict[str, str] = Field(default_factory=dict)
+    crawl4ai: Crawl4AIOptions = Field(default_factory=Crawl4AIOptions)
 
     @field_validator("id")
     @classmethod

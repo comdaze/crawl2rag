@@ -1,6 +1,6 @@
 {
   "$comment": "Pharma example metadata schema. Same conventions as config/metadata_schema.example.json, plus document_type and substances.",
-  "x-prompt": "Extract metadata for a pharmaceutical regulatory, pharmacopoeia or technical document. Use only facts stated on the page and leave a field empty when it is not stated. 'Draft guidance', '征求意见稿' or 'for comment' means doc_status=draft. A page that says the document was withdrawn or replaced means doc_status=withdrawn or superseded. Dates as YYYY-MM-DD.",
+  "x-prompt": "Extract metadata for a pharmaceutical regulatory, pharmacopoeia or technical document. Use only facts stated on the page and leave a field empty when it is not stated. 'Draft guidance', '征求意见稿' or 'for comment' means doc_status=draft. A page that says the document was withdrawn or replaced means doc_status=withdrawn or superseded. Dates as YYYY-MM-DD. version is only an explicit revision label such as R2 or Rev. 1, never the status (draft/final). Set doc_status and dates only when the page states them for this document; ignore dates that appear only in URLs or file names. Leave a field out instead of writing N/A.",
   "type": "object",
   "properties": {
     "agency": {

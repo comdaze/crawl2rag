@@ -248,6 +248,17 @@ class Crawl2RagStack(Stack):
                 self, "Crawl4aiLogs", retention=logs.RetentionDays.ONE_MONTH, removal_policy=RemovalPolicy.DESTROY)),
         )
         bucket.grant_put(task.task_role, "raw/*")
+        # Optional LLM metadata extraction for Crawl4AI pages (crawl2rag.extract).
+        # Example: -c extract_model_id=us.amazon.nova-lite-v1:0 (US cross-Region inference profile).
+        extract_model_id = self.node.try_get_context("extract_model_id")
+        if extract_model_id:
+            container.add_environment("EXTRACT_MODEL_ID", extract_model_id)
+            base_model = extract_model_id.split(".", 1)[1] if extract_model_id.split(".", 1)[0] in (
+                "us", "eu", "apac", "global", "au", "jp", "ca") else extract_model_id
+            resources = [f"arn:{self.partition}:bedrock:*::foundation-model/{base_model}"]
+            if base_model != extract_model_id:  # inference profile: allow the profile and its routed model
+                resources.append(f"arn:{self.partition}:bedrock:{self.region}:{self.account}:inference-profile/{extract_model_id}")
+            task.task_role.add_to_principal_policy(iam.PolicyStatement(actions=["bedrock:InvokeModel"], resources=resources))
         security_group = ec2.SecurityGroup(self, "CrawlerSg", vpc=vpc, allow_all_outbound=True,
                                            description="crawl4ai task: egress only")
         subnets = vpc.select_subnets(subnet_type=ec2.SubnetType.PUBLIC)

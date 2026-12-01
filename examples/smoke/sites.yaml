@@ -18,6 +18,10 @@ sites:
     static_metadata:
       agency: ICH
       region: international
+    crawl4ai:  # Angular page: wait for the article, keep only it (drops nav and cookie banner)
+      wait_for: "css:article.page h1"
+      target_elements: ["article.page"]
+      markdown: raw
 
   - id: fda-data-integrity
     name: FDA Data Integrity and Compliance With Drug CGMP
@@ -29,3 +33,7 @@ sites:
     static_metadata:
       agency: FDA
       region: US
+    crawl4ai:  # article holds title, date and body; drop the section nav and comment form
+      target_elements: ["article#main-content"]
+      excluded_selector: "aside, form"
+      markdown: raw

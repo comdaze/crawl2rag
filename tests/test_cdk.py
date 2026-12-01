@@ -58,3 +58,16 @@ def test_process_can_move_kb_to_archive(template):
     import json
     policies = json.dumps(template.find_resources("AWS::IAM::Policy"))
     assert "archive/*" in policies and "s3:DeleteObject*" in policies
+
+
+def test_fargate_extraction_flag():
+    import json
+
+    app = cdk.App(context={"aws:cdk:bundling-stacks": [], "enable_fargate": "true",
+                           "extract_model_id": "us.amazon.nova-lite-v1:0"})
+    template = Template.from_stack(Crawl2RagStack(app, "WithExtract"))
+    body = json.dumps(template.to_json())
+    assert "EXTRACT_MODEL_ID" in body and "us.amazon.nova-lite-v1:0" in body
+    assert "foundation-model/amazon.nova-lite-v1:0" in body and "bedrock:InvokeModel" in body
+    plain = Template.from_stack(Crawl2RagStack(cdk.App(context={"aws:cdk:bundling-stacks": [], "enable_fargate": "true"}), "NoExtract"))
+    assert "EXTRACT_MODEL_ID" not in json.dumps(plain.to_json())

@@ -1,6 +1,6 @@
 {
   "$comment": "JSON Schema for document metadata. x-source: extract (asked from the Firecrawl JSON extractor), pipeline (set by crawl2rag), both (extracted as a hint, final value set by crawl2rag; unused by default). x-embed: true adds the value to the embedded text. format=date values are stored as NUMBER YYYYMMDD so range filters work.",
-  "x-prompt": "Extract document metadata. Use only facts stated on the page and leave a field empty when it is not stated. Dates as YYYY-MM-DD.",
+  "x-prompt": "Extract document metadata. Use only facts stated on the page and leave a field empty when it is not stated. Dates as YYYY-MM-DD. version is only an explicit revision label such as R2 or Rev. 1, never the status (draft/final). Set doc_status and dates only when the page states them for this document; ignore dates that appear only in URLs or file names. Leave a field out instead of writing N/A.",
   "type": "object",
   "properties": {
     "agency": {

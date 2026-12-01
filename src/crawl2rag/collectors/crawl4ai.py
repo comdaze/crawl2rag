@@ -11,7 +11,9 @@ The deep-crawl setup (BFS strategy, scope filter, PruningContentFilter, robots.t
 polite delays) is adapted from sample-crawl4ai-bedrock-knowledge-base
 (crawl4ai_bedrock_kb/crawl.py, MIT-0, Copyright Amazon.com, Inc. or its affiliates).
 Changed: per-site include/exclude regexes on the URL path (same semantics as
-Firecrawl includePaths/excludePaths) and output through RawWriter.
+Firecrawl includePaths/excludePaths), per-site page handling (site.crawl4ai:
+target_elements, excluded_selector, wait_for), optional Bedrock metadata extraction
+(crawl2rag.extract) and output through RawWriter.
 
 Crawl4AI is Apache-2.0 with an attribution requirement; see NOTICE.
 """
@@ -96,8 +98,28 @@ class Crawl4AICollector(Collector):
             raise RuntimeError(f"ecs:RunTask failed for {site.id}: {failures}")
         return SubmitResult("submitted", job_id=resp["tasks"][0]["taskArn"])
 
-    def collect(self, site: Site, run: RunContext, limit: int | None = None) -> list[Page]:
-        return asyncio.run(self._crawl(site, run, limit or run.sites.limit(site)))
+    def collect(self, site: Site, run: RunContext, limit: int | None = None, extractor: Any = None) -> list[Page]:
+        pages = asyncio.run(self._crawl(site, run, limit or run.sites.limit(site)))
+        if extractor is not None:  # optional LLM metadata (crawl2rag.extract)
+            for page in pages:
+                page.extracted = extractor.extract(page.url, page.title, page.markdown)
+        return pages
+
+    @staticmethod
+    def run_config_kwargs(site: Site) -> dict[str, Any]:
+        """Per-site page handling; kept separate so it can be tested without a browser."""
+        opts = site.crawl4ai
+        kwargs: dict[str, Any] = {
+            "remove_overlay_elements": opts.remove_overlay_elements,
+            "delay_before_return_html": opts.delay_before_return_html,
+        }
+        if opts.target_elements:
+            kwargs["target_elements"] = opts.target_elements
+        if opts.excluded_selector:
+            kwargs["excluded_selector"] = opts.excluded_selector
+        if opts.wait_for:
+            kwargs["wait_for"] = opts.wait_for
+        return kwargs
 
     async def _crawl(self, site: Site, run: RunContext, limit: int) -> list[Page]:
         # Imported lazily: the Lambda package does not ship Crawl4AI.
@@ -129,6 +151,7 @@ class Crawl4AICollector(Collector):
             mean_delay=1.0,
             max_range=0,
             semaphore_count=1,
+            **self.run_config_kwargs(site),
         )
         pages: list[Page] = []
         seen: set[str] = set()
@@ -141,13 +164,12 @@ class Crawl4AICollector(Collector):
                     continue
                 seen.add(canonical)
                 md = result.markdown
-                text = getattr(md, "fit_markdown", None) or getattr(md, "raw_markdown", None) or ""
+                fit = getattr(md, "fit_markdown", None)
+                raw = getattr(md, "raw_markdown", None) or (md if isinstance(md, str) else "")
+                text = (raw if site.crawl4ai.markdown == "raw" else fit or raw) or ""
                 if text.strip():
                     title = (result.metadata or {}).get("title") or ""
                     pages.append(Page(url=url, markdown=text, title=title))
-        # Crawl4AI does no LLM extraction here; metadata comes from the site's
-        # static_metadata. TODO: add an extraction step (for example Bedrock Converse
-        # with the metadata schema) if China-region documents need extracted fields.
         return pages
 
 
@@ -162,6 +184,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--all", action="store_true", help="every crawl4ai site (backfill)")
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--limit", type=int, default=None, help="override the page limit")
+    parser.add_argument("--extract-model", default=os.environ.get("EXTRACT_MODEL_ID"),
+                        help="Bedrock model or inference profile for metadata extraction (off if unset)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO)
@@ -178,9 +202,12 @@ def main(argv: list[str] | None = None) -> None:
     targets += [s for s in (sites.get(i) for i in args.site_id) if s]
     if not targets:
         raise SystemExit("no matching sites; pass --site-id or --all")
+    from crawl2rag.extract import from_env
+
+    extractor = from_env(schema, args.extract_model)
     collector = Crawl4AICollector()
     for site in targets:
-        pages = collector.collect(site, run, args.limit)
+        pages = collector.collect(site, run, args.limit, extractor)
         written = sum(1 for p in pages if writer.write(site, p, collector.name, run.run_id))
         logger.info("%s: %d page(s) crawled, %d written", site.id, len(pages), written)
 

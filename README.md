@@ -200,10 +200,23 @@ JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit L
 ## 限制与 TODO
 
 - `collector: api` 只是 stub（各官方 API 的入口列在 `src/crawl2rag/collectors/api.py`）。
-- Crawl4AI 路径不做 LLM 元数据抽取，只带站点的 `static_metadata`。
 - Firecrawl 签名不含时间戳，理论上可以重放；写入是幂等的（确定性 key + 内容哈希），重放不会产生新版本。需要更严时可记录 `webhookId` 并拒绝重复。
 - 中国区 OpenSearch indexer 未实现。
 - 同一内容出现在两个 URL 时只做精确去重（哈希），不做近似去重。
+
+## Crawl4AI 采集器设置与对比
+
+Crawl4AI 按站点调整页面处理（Firecrawl 忽略这些设置）：
+
+```yaml
+    crawl4ai:
+      wait_for: "css:article.page h1"   # JavaScript 渲染的页面：等正文出现
+      target_elements: ["article.page"] # 只把这些元素转成 Markdown，仍跟随全页链接
+      excluded_selector: "aside, form"
+      markdown: raw                     # fit（剪枝，默认）或 raw
+```
+
+可选的 LLM 元数据抽取（`crawl2rag.extract`，Bedrock Converse + 同一 metadata schema）：本地 `--extract-model us.amazon.nova-lite-v1:0`，Fargate 用 `-c extract_model_id=...`。与 Firecrawl 的对比结果见 [docs/collector-comparison.md](docs/collector-comparison.md)，复现脚本 `scripts/compare_collectors.py`。
 
 ## 接入 AWS Quick
 

@@ -1,0 +1,37 @@
+{
+  "$comment": "Hand-checked from the live public pages. key_sentences are copied from the page body; metadata is what the page itself states (null = not stated). Used by scripts/compare_collectors.py.",
+  "ich-guidelines": {
+    "url": "https://www.ich.org/page/ich-guidelines",
+    "key_sentences": [
+      "The ICH topics are divided into the four categories below and ICH topic codes are assigned according to these categories.",
+      "A recent breakthrough has been a non-clinical testing strategy for assessing the QT interval prolongation liability",
+      "It includes the ICH medical terminology (MedDRA), the Common Technical Document (CTD) and the development of Electronic Standards for the Transfer of Regulatory Information (ESTRI)."
+    ],
+    "metadata": {
+      "agency": ["ICH", "International Council for Harmonisation"],
+      "title": "ICH Guidelines",
+      "doc_number": null,
+      "version": null,
+      "publish_date": null,
+      "doc_status": null,
+      "topics": ["quality", "safety", "efficacy", "multidisciplinary"]
+    }
+  },
+  "fda-data-integrity": {
+    "url": "https://www.fda.gov/regulatory-information/search-fda-guidance-documents/data-integrity-and-compliance-drug-cgmp-questions-and-answers",
+    "key_sentences": [
+      "The purpose of the guidance is to clarify the role of data integrity in current good manufacturing practice (CGMP) for drugs.",
+      "The guidance has been developed in response to an increase in findings of data integrity lapses in recent inspections.",
+      "FDA expects that all data be reliable and accurate."
+    ],
+    "metadata": {
+      "agency": ["FDA", "Food and Drug Administration", "U.S. Food and Drug Administration"],
+      "title": "Data Integrity and Compliance With Drug CGMP: Questions and Answers",
+      "doc_number": "FDA-2018-D-3984",
+      "version": null,
+      "publish_date": "2018-12",
+      "doc_status": "final",
+      "topics": ["data integrity", "cgmp", "pharmaceutical quality", "good manufacturing practice"]
+    }
+  }
+}
