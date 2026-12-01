@@ -85,8 +85,10 @@ def test_failed_page_and_completed_are_acknowledged(aws, schema, sites):
 
 def test_placeholder_or_short_secret_never_authenticates():
     body = b'{"a":1}'
-    for secret in ("REPLACE_ME", "short-secret"):
+    for secret in ("REPLACE_ME", "short-secret", "abc" + " " * 13, " REPLACE_ME\n" + " " * 8):
         assert not verify_signature(secret, body, sign(body, secret))
+        assert not verify_signature(secret, body, sign(body, secret.strip()))
+    assert verify_signature(SECRET + "\n", body, sign(body))  # trailing newline from a paste is ignored
 
 
 def test_non_ascii_signature_header_is_rejected_not_crashing():

@@ -141,8 +141,11 @@ def build_scrape_request(url: str, run: RunContext, extract: bool = True) -> dic
 
 
 def webhook_secret_usable(secret: str | None) -> bool:
-    """False for an unset, placeholder or too short secret: such a value must never authenticate."""
-    return bool(secret) and secret.strip() != PLACEHOLDER_SECRET and len(secret) >= MIN_WEBHOOK_SECRET_LENGTH
+    """False for an unset, placeholder or too short secret: such a value must never authenticate.
+    Checked after stripping whitespace, so a short secret padded by a copy-paste does not pass.
+    """
+    value = (secret or "").strip()
+    return value != PLACEHOLDER_SECRET and len(value) >= MIN_WEBHOOK_SECRET_LENGTH
 
 
 def verify_signature(secret: str, raw_body: bytes, header_value: str | None) -> bool:
@@ -154,7 +157,8 @@ def verify_signature(secret: str, raw_body: bytes, header_value: str | None) -> 
     algorithm, received = header_value.split("=", 1)
     if algorithm.strip().lower() != "sha256":
         return False
-    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    # Sign with the same stripped value that was validated (Firecrawl secrets have no whitespace).
+    expected = hmac.new(secret.strip().encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
     # Compare bytes: compare_digest raises TypeError on non-ASCII str input.
     return hmac.compare_digest(received.strip().lower().encode("utf-8"), expected.encode("ascii"))
 
