@@ -12,13 +12,13 @@ import json
 import logging
 from typing import Any
 
-from crawl2rag.collectors.firecrawl import SIGNATURE_HEADER, parse_webhook, verify_signature
+from crawl2rag.collectors.firecrawl import SIGNATURE_HEADER, parse_webhook, verify_signature, webhook_secret_usable
 from crawl2rag.handlers import runtime
 from crawl2rag.storage import RawWriter
 
 logger = logging.getLogger(__name__)
 
-_MAX_BODY = 6 * 1024 * 1024  # Function URL request payload limit
+_MAX_BODY = 6 * 1024 * 1024  # Lambda request payload limit
 
 
 def _response(status: int, body: str = "") -> dict[str, Any]:
@@ -33,12 +33,18 @@ def raw_body(event: dict[str, Any]) -> bytes:
 def handle(event: dict[str, Any], secret: str, sites, writer: RawWriter | None) -> dict[str, Any]:
     if (event.get("requestContext", {}).get("http", {}).get("method") or "POST").upper() != "POST":
         return _response(405)
+    ctx = event.get("requestContext", {})
+    caller = {"source_ip": ctx.get("http", {}).get("sourceIp"), "request_id": ctx.get("requestId")}
+    if not webhook_secret_usable(secret):
+        # Fail closed: the stack seeds the secret with a placeholder that anyone could sign with.
+        logger.error("rejected webhook: webhook_secret is unset or the placeholder; set it in Secrets Manager %s", caller)
+        return _response(503, "webhook secret not configured")
     body = raw_body(event)
     if len(body) > _MAX_BODY:
         return _response(413)
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     if not verify_signature(secret, body, headers.get(SIGNATURE_HEADER)):
-        logger.warning("rejected webhook: bad or missing signature")
+        logger.warning("rejected webhook: bad or missing signature %s", caller)
         return _response(401, "invalid signature")
 
     try:

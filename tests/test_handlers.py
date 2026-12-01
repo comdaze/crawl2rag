@@ -61,3 +61,17 @@ def test_secret_cache_expires(monkeypatch):
     assert runtime.firecrawl_secret()["api_key"] == "k1"  # cached
     clock[0] += runtime._SECRET_TTL_SECONDS + 1
     assert runtime.firecrawl_secret()["api_key"] == "k2"  # refreshed after the TTL
+
+
+def test_process_skips_raw_objects_of_unknown_sites(monkeypatch, _config_env):
+    from crawl2rag.handlers import process
+    monkeypatch.setenv("TABLE_NAME", "t")
+    called = []
+    monkeypatch.setattr(process, "process_raw", lambda *a, **k: called.append(a))
+    monkeypatch.setattr(runtime, "client", lambda service: None)
+    monkeypatch.setattr(runtime, "table", lambda name: None)
+    event = {"Records": [{"s3": {"bucket": {"name": "b"}, "object": {"key": key}}}
+                         for key in ("raw/not-in-list/a.md", "raw/example-paywalled/a.md")]}
+    out = process.handler(event, None)
+    assert called == []
+    assert [o["action"] for o in out["outcomes"]] == ["skip", "skip"]

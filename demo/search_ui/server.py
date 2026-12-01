@@ -121,10 +121,25 @@ class KB:
         return {"took_ms": took, "filter": flt, "results": results}
 
 
-def make_handler(kb: KB):
+def make_handler(kb: KB, port: int):
     page = (HERE / "index.html").read_bytes()
+    # Loopback binding alone does not stop DNS rebinding: a page on another origin can
+    # resolve its own name to 127.0.0.1. Accept only these Host values, and on POST
+    # require JSON and a same-origin (or absent) Origin header.
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    origins = {f"http://{h}" for h in hosts}
 
     class Handler(BaseHTTPRequestHandler):
+        def _trusted(self, post: bool) -> bool:
+            if self.headers.get("Host") not in hosts:
+                return False
+            if post:
+                origin = self.headers.get("Origin")
+                ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if (origin is not None and origin not in origins) or ctype != "application/json":
+                    return False
+            return True
+
         def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8") -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -137,6 +152,8 @@ def make_handler(kb: KB):
             self._send(code, json.dumps(obj, ensure_ascii=False, default=float).encode())
 
         def do_GET(self):  # noqa: N802
+            if not self._trusted(post=False):
+                return self._json(403, {"error": "forbidden"})
             if self.path in ("/", "/index.html"):
                 return self._send(200, page, "text/html; charset=utf-8")
             if self.path == "/api/info":
@@ -144,11 +161,16 @@ def make_handler(kb: KB):
             self._json(404, {"error": "not found"})
 
         def do_POST(self):  # noqa: N802
+            if not self._trusted(post=True):
+                return self._json(403, {"error": "forbidden"})
             if self.path != "/api/retrieve":
                 return self._json(404, {"error": "not found"})
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
-                return self._json(413, {"error": "request too large"})
+            try:
+                length = int(self.headers.get("Content-Length") or "")
+            except ValueError:
+                return self._json(411, {"error": "Content-Length required"})
+            if not 0 < length <= MAX_BODY:
+                return self._json(413 if length > MAX_BODY else 400, {"error": "bad request size"})
             try:
                 req = json.loads(self.rfile.read(length) or b"{}")
                 return self._json(200, kb.retrieve(req))
@@ -171,7 +193,7 @@ def main() -> None:
     args = ap.parse_args()
     load_env()
     kb = KB(args.profile)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(kb))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(kb, args.port))
     print(f"crawl2rag search: http://127.0.0.1:{args.port}  (knowledge base {kb.kb_id}, {kb.region})")
     server.serve_forever()
 

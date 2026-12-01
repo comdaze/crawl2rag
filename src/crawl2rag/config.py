@@ -82,6 +82,14 @@ class Crawl4AIOptions(BaseModel):
     markdown: Literal["fit", "raw"] = "fit"
 
 
+# Attributes the pipeline sets on every document. The site list must not set them through
+# static_metadata, or a curated value would masquerade as pipeline state (status, access).
+PIPELINE_ATTRIBUTES = frozenset({
+    "title", "source_url", "crawl_date", "access", "site_id", "category", "priority", "region_group",
+    "collector", "change_status", "job_id", "status", "content_hash", "kb_version", "doc_key",
+})
+
+
 class Site(BaseModel):
     model_config = ConfigDict(extra="forbid", use_enum_values=False)
 
@@ -107,6 +115,14 @@ class Site(BaseModel):
     def _check_id(cls, value: str) -> str:
         if not _SITE_ID.match(value):
             raise ValueError("id must be 2-63 chars of lowercase letters, digits and '-'")
+        return value
+
+    @field_validator("static_metadata")
+    @classmethod
+    def _check_static_metadata(cls, value: dict[str, str]) -> dict[str, str]:
+        reserved = sorted(PIPELINE_ATTRIBUTES & set(value))
+        if reserved:
+            raise ValueError(f"static_metadata must not set pipeline attributes: {', '.join(reserved)}")
         return value
 
     @field_validator("url")

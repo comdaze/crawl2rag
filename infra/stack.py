@@ -12,6 +12,7 @@ KnowledgeBaseId and DataSourceId as stack parameters.
 """
 
 from __future__ import annotations
+import json
 
 from aws_cdk import (
     CfnOutput,
@@ -164,6 +165,21 @@ class Crawl2RagStack(Stack):
         stage = webhook_api.default_stage.node.default_child
         stage.default_route_settings = apigw.CfnStage.RouteSettingsProperty(
             throttling_burst_limit=50, throttling_rate_limit=20)
+        # Access log of the public endpoint: who called, and what API Gateway answered.
+        access_logs = logs.LogGroup(self, "WebhookApiAccessLogs", retention=logs.RetentionDays.ONE_MONTH,
+                                    removal_policy=RemovalPolicy.DESTROY)
+        stage.access_log_settings = apigw.CfnStage.AccessLogSettingsProperty(
+            destination_arn=access_logs.log_group_arn,
+            format=json.dumps({
+                "requestId": "$context.requestId", "ip": "$context.identity.sourceIp",
+                "requestTime": "$context.requestTime", "method": "$context.httpMethod",
+                "routeKey": "$context.routeKey", "status": "$context.status",
+                "protocol": "$context.protocol", "responseLength": "$context.responseLength",
+                "userAgent": "$context.identity.userAgent",
+                "integrationStatus": "$context.integrationStatus",
+                "integrationError": "$context.integrationErrorMessage",
+            }),
+        )
         webhook_endpoint = f"{webhook_api.api_endpoint}/firecrawl"
 
         submit_fn = fn("SubmitFn", "submit", 120, {

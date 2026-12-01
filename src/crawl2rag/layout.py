@@ -78,6 +78,11 @@ def doc_key_from_raw(key: str) -> str:
     return key[len(RAW_PREFIX) : -len(".md")]
 
 
+def site_id_from_raw(key: str) -> str:
+    """Site id segment of a raw document key (raw/{site_id}/{slug}.md)."""
+    return doc_key_from_raw(key).split("/", 1)[0]
+
+
 def same_site(url: str, site_url: str) -> bool:
     """True when url is on the site's host or one of its subdomains."""
     host = (urlsplit(url).hostname or "").lower()

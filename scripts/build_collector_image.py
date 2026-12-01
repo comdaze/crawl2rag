@@ -30,7 +30,7 @@ import os  # noqa: E402
 
 import boto3  # noqa: E402
 
-INCLUDE = ("docker/", "src/", "config/", "examples/", "requirements-lambda.txt")
+INCLUDE = ("docker/", "src/", "config/", "examples/", "requirements-lambda.txt")  # .in is not needed
 PRICE_PER_MIN = 0.0034  # CodeBuild arm1.small (ARM g1.small), us-east-1, Price List API
 
 

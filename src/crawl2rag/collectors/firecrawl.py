@@ -44,6 +44,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_API_URL = "https://api.firecrawl.dev"
 SIGNATURE_HEADER = "x-firecrawl-signature"
+# The CDK stack seeds the secret with this value; it is never a usable credential.
+PLACEHOLDER_SECRET = "REPLACE_ME"
+MIN_WEBHOOK_SECRET_LENGTH = 16
 _DEFAULT_PROMPT = (
     "Extract document metadata for a regulatory or technical knowledge base. "
     "Use only facts stated on the page; leave a field empty when it is not stated. "
@@ -137,15 +140,23 @@ def build_scrape_request(url: str, run: RunContext, extract: bool = True) -> dic
     return {"url": url, "formats": scrape_formats(run.metadata_schema, extract), "onlyMainContent": True}
 
 
+def webhook_secret_usable(secret: str | None) -> bool:
+    """False for an unset, placeholder or too short secret: such a value must never authenticate."""
+    return bool(secret) and secret.strip() != PLACEHOLDER_SECRET and len(secret) >= MIN_WEBHOOK_SECRET_LENGTH
+
+
 def verify_signature(secret: str, raw_body: bytes, header_value: str | None) -> bool:
-    """Timing-safe check of X-Firecrawl-Signature (sha256=<hex>) over the raw body."""
-    if not secret or not header_value or "=" not in header_value:
+    """Timing-safe check of X-Firecrawl-Signature (sha256=<hex>) over the raw body.
+    Fails closed when the configured secret is not usable (see webhook_secret_usable).
+    """
+    if not webhook_secret_usable(secret) or not header_value or "=" not in header_value:
         return False
     algorithm, received = header_value.split("=", 1)
     if algorithm.strip().lower() != "sha256":
         return False
     expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(received.strip().lower(), expected)
+    # Compare bytes: compare_digest raises TypeError on non-ASCII str input.
+    return hmac.compare_digest(received.strip().lower().encode("utf-8"), expected.encode("ascii"))
 
 
 def page_from_document(doc: dict[str, Any]) -> Page | None:

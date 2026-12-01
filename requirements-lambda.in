@@ -1,0 +1,6 @@
+# Direct runtime dependencies of the Lambda asset (boto3 comes with the runtime).
+# requirements-lambda.txt is generated from this file with pinned versions and hashes:
+#   uv pip compile requirements-lambda.in --generate-hashes --python-platform aarch64-manylinux2014 \
+#     --python-version 3.12 --no-header -o requirements-lambda.txt
+pydantic>=2.7,<3
+pyyaml>=6,<7

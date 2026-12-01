@@ -74,3 +74,10 @@ def test_static_metadata_overrides_extracted(aws, schema, sites):
     attrs = sidecar.read_sidecar(json.loads(aws["s3"].get_object(Bucket=BUCKET, Key=f"{key}.metadata.json")["Body"].read()))
     assert attrs["agency"] == "Example Org"  # the site list wins
     assert attrs["title"] == "B"  # fields the site list does not set still come from extraction
+
+
+def test_licensed_site_is_never_written(aws, schema, sites):
+    site = sites.get("example-paywalled")
+    page = Page(url=f"{site.url}doc", markdown="# paywalled")
+    assert RawWriter(aws["s3"], BUCKET, schema).write(site, page, "test") is None
+    assert "Contents" not in aws["s3"].list_objects_v2(Bucket=BUCKET, Prefix=layout.RAW_PREFIX)

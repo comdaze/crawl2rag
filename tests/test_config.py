@@ -61,3 +61,12 @@ def test_is_due_spreads_weekly_and_monthly():
     monthly = [d for d in days if is_due("example", Schedule.MONTHLY, d)]
     assert len(monthly) == 2 and monthly[0].day == monthly[1].day
     assert all(is_due("example", Schedule.DAILY, d) for d in days)
+
+
+def test_static_metadata_cannot_set_pipeline_attributes():
+    from crawl2rag.config import Site
+    base = {"id": "x-site", "name": "X", "url": "https://x.example/", "category": "c", "priority": "P1",
+            "collector": "firecrawl"}
+    Site(**base, static_metadata={"agency": "X"})
+    with pytest.raises(ValueError, match="status"):
+        Site(**base, static_metadata={"agency": "X", "status": "current"})

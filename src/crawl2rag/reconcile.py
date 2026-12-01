@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from crawl2rag import layout, sidecar
-from crawl2rag.config import Access, SiteList
+from crawl2rag.config import PIPELINE_ATTRIBUTES, Access, SiteList
 from crawl2rag.processor import Sinks, withdraw_doc
 from crawl2rag.versioning import VersionRecord, VersionStore
 
@@ -81,7 +81,11 @@ def apply_static_metadata(sites: SiteList, s3: Any, bucket: str, schema: dict[st
     Only the attributes named in static_metadata are touched; the rest of each sidecar is
     kept as written by `process`. Report-only unless `apply`.
     """
-    static = {s.id: s.static_metadata for s in sites.sites if s.static_metadata}
+    # Never touch pipeline-owned attributes, even if a site list bypassed validation.
+    owned = PIPELINE_ATTRIBUTES | {k for k, spec in schema.get("properties", {}).items()
+                                   if spec.get("x-source") == "pipeline"}
+    static = {s.id: {k: v for k, v in s.static_metadata.items() if k not in owned}
+              for s in sites.sites if s.static_metadata}
     found: list[MetadataChange] = []
     for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=layout.KB_PREFIX):
         for obj in page.get("Contents", []):

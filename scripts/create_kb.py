@@ -50,13 +50,18 @@ def ensure_role(iam, name: str, account: str, region: str, bucket: str, partitio
     policy = {
         "Version": "2012-10-17",
         "Statement": [
-            {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": f"arn:{partition}:s3:::{bucket}"},
+            {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": f"arn:{partition}:s3:::{bucket}",
+             "Condition": {"StringLike": {"s3:prefix": ["kb/", "kb/*"]}}},
             {"Effect": "Allow", "Action": "s3:GetObject", "Resource": f"arn:{partition}:s3:::{bucket}/kb/*"},
         ],
     }
     try:
         arn = iam.get_role(RoleName=name)["Role"]["Arn"]
-        print(f"role exists: {name}")
+        # Re-assert the trust policy too: an existing role of this name may trust more than
+        # Bedrock in this account (confused deputy), and the permission policy below is
+        # rewritten anyway.
+        iam.update_assume_role_policy(RoleName=name, PolicyDocument=json.dumps(trust))
+        print(f"role exists: {name} (trust and permission policies re-applied)")
     except iam.exceptions.NoSuchEntityException:
         arn = iam.create_role(RoleName=name, AssumeRolePolicyDocument=json.dumps(trust),
                               Description="crawl2rag Bedrock managed KB S3 connector access")["Role"]["Arn"]

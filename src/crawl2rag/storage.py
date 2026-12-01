@@ -10,7 +10,7 @@ from botocore.exceptions import ClientError
 
 from crawl2rag import layout, sidecar
 from crawl2rag.collectors.base import Page
-from crawl2rag.config import Site
+from crawl2rag.config import Access, Site
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,11 @@ class RawWriter:
         The Markdown object is the commit point: the S3 event that starts `process`
         fires on it, and by then its sidecar already exists.
         """
+        if site.access is Access.LICENSED:
+            # route() never schedules licensed sites; refuse here too, for every write path
+            # (webhook, Crawl4AI CLI, single-page scrape).
+            logger.warning("licensed site %s: page %s not written", site.id, page.url)
+            return None
         if not layout.same_site(page.url, site.url):
             logger.warning("out-of-scope page %s for site %s, skipped", page.url, site.id)
             return None

@@ -106,3 +106,10 @@ def test_submit_can_tag_tasks_it_runs():
     app = cdk.App(context={"aws:cdk:bundling-stacks": [], "enable_fargate": "true", "collector_image": "ecr"})
     body = json.dumps(Template.from_stack(Crawl2RagStack(app, "TagRun")).find_resources("AWS::IAM::Policy"))
     assert '"ecs:TagResource"' in body and '"ecs:CreateAction": "RunTask"' in body
+
+
+def test_webhook_stage_has_access_logs(template):
+    template.has_resource_properties("AWS::ApiGatewayV2::Stage", {
+        "AccessLogSettings": Match.object_like({"DestinationArn": Match.any_value(),
+                                                "Format": Match.string_like_regexp("sourceIp")}),
+    })

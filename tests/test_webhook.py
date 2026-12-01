@@ -81,3 +81,21 @@ def test_failed_page_and_completed_are_acknowledged(aws, schema, sites):
         body = json.dumps(event).encode()
         assert handle(lambda_event(body, sign(body)), SECRET, sites, writer)["statusCode"] == 200
     assert aws["s3"].list_objects_v2(Bucket=BUCKET).get("KeyCount") == 0
+
+
+def test_placeholder_or_short_secret_never_authenticates():
+    body = b'{"a":1}'
+    for secret in ("REPLACE_ME", "short-secret"):
+        assert not verify_signature(secret, body, sign(body, secret))
+
+
+def test_non_ascii_signature_header_is_rejected_not_crashing():
+    assert not verify_signature(SECRET, b"{}", "sha256=\u00e9\u00e9")
+
+
+def test_webhook_fails_closed_on_placeholder_secret(aws, schema, sites):
+    body = json.dumps(page_event()).encode()
+    writer = RawWriter(aws["s3"], BUCKET, schema)
+    resp = handle(lambda_event(body, sign(body, "REPLACE_ME")), "REPLACE_ME", sites, writer)
+    assert resp["statusCode"] == 503
+    assert "Contents" not in aws["s3"].list_objects_v2(Bucket=BUCKET, Prefix=layout.RAW_PREFIX)

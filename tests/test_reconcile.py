@@ -87,3 +87,13 @@ def test_apply_static_metadata(loaded, sites, schema):
     after = _kb_attrs(loaded, site.id)[1]
     assert after == {**before, "agency": "Example Agency"}  # nothing else changed
     assert apply_static_metadata(changed, loaded["s3"], BUCKET, schema) == []  # now in sync
+
+
+def test_apply_static_metadata_skips_pipeline_attributes(loaded, sites, schema):
+    site = sites.get("example-docs")
+    # model_copy skips validation, like a site list that bypassed it
+    forged = site.model_copy(update={"static_metadata": {**site.static_metadata, "status": "withdrawn", "site_id": "x"}})
+    changed = sites.model_copy(update={"sites": [forged if s.id == site.id else s for s in sites.sites]})
+    _, before = _kb_attrs(loaded, site.id)
+    assert apply_static_metadata(changed, loaded["s3"], BUCKET, schema, apply=True) == []
+    assert _kb_attrs(loaded, site.id)[1] == before

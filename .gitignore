@@ -9,3 +9,5 @@ cdk.context.json
 *.xls
 .DS_Store
 .compare/
+demo/.cache/
+demo/out/

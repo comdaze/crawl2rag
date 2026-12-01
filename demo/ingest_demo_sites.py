@@ -18,6 +18,7 @@ import boto3
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "demo" / ".cache" / "ingest"
 STACK = "Crawl2Rag"
+CDK_CLI = "aws-cdk@2.1149.0"  # pinned CLI version, the one this script was run with
 NEW_SITES = ["fda-data-integrity-guidance", "fda-cgmp-qa", "ema-gmp-gdp-qa", "mhra-gmp-gdp", "who-gmp-qa"]
 CONTEXT = ["-c", "sites_config=demo/sites.yaml", "-c", "schedule_enabled=false"]
 WAIT_MINUTES = 60
@@ -48,14 +49,15 @@ def main() -> None:
     os.environ.setdefault("AWS_PROFILE", "global")
     session = boto3.Session(region_name=os.environ["AWS_DEFAULT_REGION"])
     account = session.client("sts").get_caller_identity()["Account"]
+    # No index override: requirements-lambda.txt is hash-pinned, and PIP_INDEX_URL from the
+    # caller's environment (if any) is inherited as is.
     env = dict(os.environ, CDK_DEFAULT_ACCOUNT=account, CDK_DEFAULT_REGION=session.region_name,
-               PATH=f"{ROOT / '.venv' / 'bin'}:{os.environ['PATH']}",
-               PIP_INDEX_URL=os.environ.get("PIP_INDEX_URL", "https://mirrors.cloud.tencent.com/pypi/simple"))
+               PATH=f"{ROOT / '.venv' / 'bin'}:{os.environ['PATH']}")
     params = ["--parameters", f"KnowledgeBaseId={os.environ['KB_ID']}",
               "--parameters", f"DataSourceId={os.environ['DATA_SOURCE_ID']}"]
     log(f"account {account}, region {session.region_name}, stack {STACK}")
-    run("cdk-diff", ["npx", "--yes", "aws-cdk@2", "diff", STACK, *CONTEXT, *params], env)
-    run("cdk-deploy", ["npx", "--yes", "aws-cdk@2", "deploy", STACK, *CONTEXT, *params, "--require-approval", "never"], env)
+    run("cdk-diff", ["npx", "--yes", CDK_CLI, "diff", STACK, *CONTEXT, *params], env)
+    run("cdk-deploy", ["npx", "--yes", CDK_CLI, "deploy", STACK, *CONTEXT, *params, "--require-approval", "never"], env)
 
     t0 = datetime.now(timezone.utc)
     lam = session.client("lambda")

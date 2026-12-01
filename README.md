@@ -1,77 +1,80 @@
 # crawl2rag
 
-把一组网站变成 AWS 上**带版本管理的 RAG 知识库**的通用流水线。所有行为由配置驱动（站点清单 + 元数据 schema），不绑定任何行业；`examples/pharma/` 只是第一个示例配置。
+English | [简体中文](README.zh-CN.md)
 
-流程：站点清单 → 采集器（Firecrawl SaaS 或自托管 Crawl4AI）→ S3（Markdown + Bedrock `.metadata.json` sidecar，原始文件开启版本控制）→ 版本/元数据处理 → Amazon Bedrock Knowledge Base（S3 数据源）→ 带元数据过滤的检索。
+A general-purpose pipeline that turns a set of websites into a **versioned RAG knowledge base** on AWS. Everything is driven by configuration (a site list and a metadata schema) and nothing is tied to one industry; `examples/pharma/` is only the first example configuration.
 
-## 演示视频
+Flow: site list → collector (Firecrawl SaaS or self-hosted Crawl4AI) → S3 (Markdown plus a Bedrock `.metadata.json` sidecar, raw files versioned) → version and metadata processing → Amazon Bedrock Knowledge Base (S3 data source) → retrieval with metadata filters.
 
-[![crawl2rag 检索演示](docs/demo.gif)](https://github.com/comdaze/crawl2rag/releases/tag/demo-video-2026-11-30)
+## Demo
 
-## 架构
+[![crawl2rag retrieval demo (Chinese subtitles)](docs/demo.gif)](https://github.com/comdaze/crawl2rag/releases/tag/demo-video-2026-11-30)
 
-![crawl2rag 架构图](docs/architecture.png)
+The full video with Chinese narration is attached to the [release](https://github.com/comdaze/crawl2rag/releases/tag/demo-video-2026-11-30).
 
-1. EventBridge Scheduler 每天 02:00 调用 scheduler Lambda。它读取站点清单，挑出到期站点，每个站点往 sites 队列发一条消息（失败进 DLQ）。
-2. submit Lambda 按采集器路由：Firecrawl 站点调用 `/v2/crawl` 并带上 webhook（`max_depth: 0` 的站点走同步 `/v2/scrape`，结果直接写 `raw/`）；crawl4ai 站点用 `ecs:RunTask` 启动 Fargate 任务；`api` 站点目前是 stub。
-3. Firecrawl 把每个页面回推到 API Gateway HTTP API，webhook Lambda 校验 `X-Firecrawl-Signature` 后把 Markdown 和 sidecar 写入 `raw/`。Crawl4AI 任务直接写 `raw/`。
-4. `raw/` 下新的 `.md` 触发 process Lambda：按内容哈希去重并迁移版本，当前版本写入 `kb/`，旧版本移到 `archive/`，版本记录写 DynamoDB，状态变更发到 SNS。
-5. process 往 ingest 队列发消息；ingest Lambda 用 5 分钟批窗口合并后调用一次 `StartIngestionJob`，知识库增量同步 `kb/`。
-6. 使用方（应用、Agent 或 Amazon Quick）调用 Retrieve，并按元数据过滤。
+## Architecture
 
+![crawl2rag architecture](docs/architecture.png)
 
-设计要点：
+1. EventBridge Scheduler invokes the scheduler Lambda every day at 02:00. It reads the site list, picks the sites that are due, and sends one message per site to the sites queue (failures go to a DLQ).
+2. The submit Lambda routes each site to its collector: Firecrawl sites call `/v2/crawl` with a webhook (sites with `max_depth: 0` use the synchronous `/v2/scrape` and write straight to `raw/`); crawl4ai sites start a Fargate task with `ecs:RunTask`; `api` sites are a stub for now.
+3. Firecrawl posts every page to an API Gateway HTTP API. The webhook Lambda verifies `X-Firecrawl-Signature` and writes the Markdown and its sidecar to `raw/`. Crawl4AI tasks write to `raw/` directly.
+4. A new `.md` under `raw/` triggers the process Lambda. It deduplicates by content hash and moves versions: the current version goes to `kb/`, older versions move to `archive/`, version records go to DynamoDB, and status changes are published to SNS.
+5. process sends a message to the ingest queue. The ingest Lambda collects messages in a 5-minute batch window and calls `StartIngestionJob` once, and the knowledge base syncs `kb/` incrementally.
+6. Consumers (applications, agents or Amazon Quick) call Retrieve and filter on metadata.
 
-- **Lambda 都是短任务**，从不在 Lambda 里轮询爬取进度（15 分钟上限）。Firecrawl 通过 webhook 逐页回推；Crawl4AI 和大批量回填跑在 Fargate 上。
-- **只有内容变化才会重新 embedding**。webhook 先按 Firecrawl `changeTracking` 跳过 `same` 页面；`process` 再按归一化文本的 SHA-256 与当前版本比较，未变化直接跳过。
-- **版本模型**：DynamoDB `versions` 表（`doc_key` + `version`），状态为 `draft | current | withdrawn | superseded`，带 `supersedes` / `superseded_by` / `archived_key`。**`kb/` 只保留每个文档的当前版本**：旧版本变成 superseded 或 withdrawn 时，连同 sidecar 移到 `archive/<doc_key>/vNNNN/`，下一次增量同步会删除它的 chunk（已在真实同步中验证）。这样不支持元数据过滤的使用方（例如 AWS Quick）也只会看到现行内容。生命周期状态只由流水线决定；LLM 抽取的文档自述状态单独存为 `doc_status`。
-- **提交顺序**：先写 S3（新版本、把旧版本复制到 archive/ 再从 kb/ 删除），最后写 DynamoDB 事务（带条件）。中途失败重试时会幂等地重做。
-- **摄取去抖**：每个变更只往 ingest 队列发一条小消息；ingest Lambda 用 5 分钟批窗口合并，一次爬取只触发一次 `StartIngestionJob`。已有任务在跑时整批失败，等可见性超时后重试。
+Design notes:
 
-## 采集器路由
+- **Every Lambda is short-lived** and never polls crawl progress (the 15-minute limit). Firecrawl pushes pages through the webhook; Crawl4AI and large backfills run on Fargate.
+- **Only changed content is embedded again.** The webhook first skips pages that Firecrawl `changeTracking` reports as `same`; `process` then compares the SHA-256 of the normalized text with the current version and skips unchanged pages.
+- **Version model**: a DynamoDB `versions` table (`doc_key` + `version`) with status `draft | current | withdrawn | superseded` and `supersedes` / `superseded_by` / `archived_key`. **`kb/` holds only the current version of each document**: when an older version becomes superseded or withdrawn, it moves with its sidecar to `archive/<doc_key>/vNNNN/`, and the next incremental sync deletes its chunks (verified on a real sync). Consumers that cannot filter on metadata (for example AWS Quick) therefore see only current content. The lifecycle status is decided by the pipeline alone; the status a document states about itself, as extracted by the LLM, is stored separately as `doc_status`.
+- **Commit order**: S3 is written first (the new version, then the old version copied to archive/ and deleted from kb/), and the conditional DynamoDB transaction comes last. A retry after a failure part way redoes the work idempotently.
+- **Ingestion debounce**: each change sends one small message to the ingest queue; the ingest Lambda merges them in a 5-minute batch window, so one crawl triggers one `StartIngestionJob`. If a job is already running, the batch fails and is retried after the visibility timeout.
 
-| 条件（按顺序判断） | 采集器 | 说明 |
+## Collector routing
+
+| Condition (checked in order) | Collector | Notes |
 |---|---|---|
-| `access: licensed` | 不采集 | 需登录或付费的内容（如药典订阅库）。如有授权，走授权数据源导入 |
-| `region_group: cn` | `crawl4ai`（或 `api`） | Firecrawl SaaS 在境外，配置校验会拒绝 `cn + firecrawl` |
-| `collector: api` | 官方 API 适配器 | **目前是 stub**，返回 `skipped`，不会进 DLQ |
-| `collector: crawl4ai` | Fargate 上的 Crawl4AI | 需 `-c enable_fargate=true`，否则返回 `skipped` |
-| `collector: firecrawl`，`max_depth: 0` | Firecrawl `/v2/scrape`（同步） | 单页站点，不走 webhook |
-| `collector: firecrawl` | Firecrawl `/v2/crawl` + webhook | 默认路径 |
+| `access: licensed` | not collected | Content behind a login or paywall (for example a pharmacopoeia subscription). Import it through a licensed feed if you have the rights |
+| `region_group: cn` | `crawl4ai` (or `api`) | Firecrawl SaaS runs outside China; config validation rejects `cn + firecrawl` |
+| `collector: api` | official API adapter | **Currently a stub**: returns `skipped`, never goes to the DLQ |
+| `collector: crawl4ai` | Crawl4AI on Fargate | Needs `-c enable_fargate=true`, otherwise returns `skipped` |
+| `collector: firecrawl`, `max_depth: 0` | Firecrawl `/v2/scrape` (synchronous) | Single-page sites, no webhook |
+| `collector: firecrawl` | Firecrawl `/v2/crawl` + webhook | Default path |
 
-Firecrawl 请求参数（已对照 docs.firecrawl.dev v2 核实）：`includePaths` / `excludePaths`（对 URL path 的 RE2 正则，不支持 look-around）、`maxDiscoveryDepth`、`limit`、`sitemap: include`、`webhook {url, metadata{site_id, run_id}, events[started, page, completed]}`、`scrapeOptions.formats = [markdown, changeTracking, json(schema, prompt)]`。webhook 签名为 `X-Firecrawl-Signature: sha256=<对原始 body 的 HMAC-SHA256>`，用 `hmac.compare_digest` 校验。
+Firecrawl request parameters (checked against docs.firecrawl.dev v2): `includePaths` / `excludePaths` (RE2 regexes on the URL path, no look-around), `maxDiscoveryDepth`, `limit`, `sitemap: include`, `webhook {url, metadata{site_id, run_id}, events[started, page, completed]}`, `scrapeOptions.formats = [markdown, changeTracking, json(schema, prompt)]`. The webhook signature is `X-Firecrawl-Signature: sha256=<HMAC-SHA256 of the raw body>`, verified with `hmac.compare_digest`.
 
-## S3 布局
+## S3 layout
 
 ```
-raw/{site_id}/{slug}.md                    采集结果（webhook / Crawl4AI 写入），S3 版本化保留历史
+raw/{site_id}/{slug}.md                    collected page (webhook / Crawl4AI), history kept by S3 versioning
 raw/{site_id}/{slug}.md.metadata.json
-kb/{site_id}/{slug}/v0002.md               process 写入，只有当前版本；Bedrock KB 数据源只包含 kb/ 前缀
+kb/{site_id}/{slug}/v0002.md               written by process, current version only; the Bedrock data source covers kb/ only
 kb/{site_id}/{slug}/v0002.md.metadata.json
-archive/{site_id}/{slug}/v0001/document.md  被替代或撤回的版本（不进入知识库）
+archive/{site_id}/{slug}/v0001/document.md  superseded or withdrawn versions (not in the knowledge base)
 archive/{site_id}/{slug}/v0001/document.md.metadata.json
 ```
 
-sidecar 使用 Bedrock 的类型化格式（`{"metadataAttributes": {"k": {"value": {"type": "STRING", "stringValue": "..."}, "includeForEmbedding": false}}}`），单个文件上限 10 KB。日期字段存成 `NUMBER`（YYYYMMDD），可以做范围过滤。
+Sidecars use Bedrock's typed format (`{"metadataAttributes": {"k": {"value": {"type": "STRING", "stringValue": "..."}, "includeForEmbedding": false}}}`), at most 10 KB per file. Dates are stored as `NUMBER` (YYYYMMDD) so range filters work.
 
-## 快速开始
+## Quick start
 
-### 1. 本地 dry run（不需要 AWS 账号）
+### 1. Local dry run (no AWS account needed)
 
-用假采集器 + moto 内存 AWS 跑完整流程：第一轮全部生成 v1，第二轮修改一页生成 v2 并把 v1 标为 superseded，第三轮从清单删除一个站点并由 reconcile 标为 withdrawn。
+Runs the whole flow with a fake collector and moto's in-memory AWS: round one creates v1 of every page, round two changes a page so it gets v2 and v1 becomes superseded, round three removes a site from the list and reconcile marks its documents withdrawn.
 
 ```bash
 cd crawl2rag
-uv venv -p 3.12 --seed .venv && source .venv/bin/activate   # 或 python3.12 -m venv .venv
+uv venv -p 3.12 --seed .venv && source .venv/bin/activate   # or python3.12 -m venv .venv
 pip install -e ".[dev,cdk]"
-python scripts/dry_run.py                                    # 默认 config/sites.example.yaml
+python scripts/dry_run.py                                    # config/sites.example.yaml by default
 python scripts/dry_run.py examples/pharma/sites.yaml examples/pharma/metadata_schema.json
 pytest -q
 ```
 
-### 2. 部署到 AWS
+### 2. Deploy to AWS
 
-前提：Node.js（用 `npx aws-cdk`）、已配置的 AWS 凭证、已 bootstrap 的账号/区域。打包 Lambda 时默认用本机 pip 交叉安装 arm64 wheel，不需要 Docker。开启 Fargate 时，Crawl4AI 镜像可以在本机用 Docker 构建（默认），也可以用 `-c collector_image=ecr` 改由 CodeBuild 构建（见下文），本机不需要 Docker。
+Prerequisites: Node.js (for `npx aws-cdk`), AWS credentials, and a bootstrapped account and Region. The Lambda asset is bundled by cross-installing arm64 wheels with the local pip, so Docker is not needed. With Fargate enabled, the Crawl4AI image is built with the local Docker by default, or by CodeBuild with `-c collector_image=ecr` (see below), which needs no local Docker.
 
 ```bash
 export CDK_DEFAULT_ACCOUNT=123456789012 CDK_DEFAULT_REGION=us-east-1
@@ -83,25 +86,25 @@ npx aws-cdk@2 deploy \
   --parameters KnowledgeBaseId=NONE --parameters DataSourceId=NONE
 ```
 
-部署后：
+After the deploy:
 
-1. 写入 Firecrawl 密钥（Firecrawl 控制台 Advanced 页的 webhook secret）：
+1. Store the Firecrawl secrets (the webhook secret is on the Advanced page of the Firecrawl console). Until you do, the webhook answers 503 to every request:
    ```bash
    aws secretsmanager put-secret-value --secret-id <FirecrawlSecretArn> \
      --secret-string '{"api_key":"fc-...","webhook_secret":"..."}'
    ```
-2. 创建 Bedrock 托管知识库（type `MANAGED`，托管 embedding）和 S3 数据源（托管连接器，inclusion prefix `kb/`；sidecar 与文档放在同一路径，不设 metadataFilesPrefix）：`python scripts/create_kb.py`。脚本是幂等的，会把栈输出和 KB / 数据源 ID 写进被 git 忽略的 `.env`。PoC 不在 CDK 里创建 KB。
-3. 用 KB ID 和数据源 ID 重新部署：`set -a; . ./.env; set +a` 后加 `--parameters KnowledgeBaseId=$KB_ID --parameters DataSourceId=$DATA_SOURCE_ID`。
-4. 订阅 SNS `TopicArn`（可用消息属性 `status` / `priority` / `site_id` 过滤，例如只收 P0 的 `superseded`）。
-5. 手动触发一次（不等调度）：
+2. Create the Bedrock managed knowledge base (type `MANAGED`, managed embeddings) and its S3 data source (managed connector, inclusion prefix `kb/`; sidecars sit next to their documents, so no metadataFilesPrefix): `python scripts/create_kb.py`. The script is idempotent and writes the stack outputs and the KB and data source IDs to the git-ignored `.env`. The PoC does not create the KB in CDK.
+3. Deploy again with the KB and data source IDs: run `set -a; . ./.env; set +a`, then add `--parameters KnowledgeBaseId=$KB_ID --parameters DataSourceId=$DATA_SOURCE_ID`.
+4. Subscribe to the SNS `TopicArn` (filter on the message attributes `status` / `priority` / `site_id`, for example only `superseded` for P0).
+5. Trigger a run by hand instead of waiting for the schedule:
    ```bash
    aws lambda invoke --function-name <SchedulerFunctionName> \
      --payload '{"site_ids":["example-docs"],"force":true}' --cli-binary-format raw-in-base64-out out.json
    ```
 
-冒烟测试：`-c sites_config=examples/smoke/sites.yaml -c schedule_enabled=false`（2 个公开页面，max_depth 1，每站最多 5 页，关闭每日调度，手动触发）。
+Smoke test: `-c sites_config=examples/smoke/sites.yaml -c schedule_enabled=false` (2 public pages, max_depth 1, at most 5 pages per site, daily schedule off, trigger by hand).
 
-### Crawl4AI 采集器（Fargate，镜像由 CodeBuild 构建）
+### Crawl4AI collector (Fargate, image built by CodeBuild)
 
 ```bash
 CTX="-c sites_config=examples/smoke/sites.yaml -c schedule_enabled=false \
@@ -110,14 +113,14 @@ npx aws-cdk@2 deploy Crawl2Rag $CTX --parameters KnowledgeBaseId=$KB_ID --parame
 python scripts/build_collector_image.py --sites examples/smoke/sites.yaml   # CodeBuild ARM small → ECR :latest
 ```
 
-- `collector_image=ecr` 时栈里多出一个私有 ECR 仓库（push 时扫描，生命周期只保留最近 3 个镜像）和一个 CodeBuild 项目（ARM、最小规格、构建日志保留 1 周）。源码 zip 上传到桶的 `build/`，1 天后过期。
-- 站点清单和 metadata schema 会打进镜像：修改 `sites_config` 后要重新运行构建脚本。
-- 任务只在被触发时运行（submit Lambda 调 `ecs:RunTask`），没有常驻服务。VPC 只有公有子网、没有 NAT。
-- 实测（冒烟站点）：构建约 3.4 分钟、约 $0.014，镜像压缩后约 1.1 GB；每个站点一个任务，计费约 70 秒（2 vCPU / 4 GB），约 $0.0015。
+- With `collector_image=ecr` the stack adds a private ECR repository (scan on push, lifecycle keeps the last 3 images) and a CodeBuild project (ARM, smallest size, build logs kept for 1 week). The source zip is uploaded to `build/` in the bucket and expires after 1 day.
+- The site list and the metadata schema are baked into the image: run the build script again after changing `sites_config`.
+- Tasks run only when triggered (the submit Lambda calls `ecs:RunTask`); there is no long-running service. The VPC has public subnets only and no NAT.
+- Measured on the smoke sites: a build takes about 3.4 minutes and costs about $0.014, the compressed image is about 1.1 GB; one task per site is billed about 70 seconds (2 vCPU / 4 GB), about $0.0015.
 
-可选 CDK context：`schedule_enabled=false`（关闭每日调度）、`enable_fargate=true`（Crawl4AI 采集器，默认新建只有公有子网、无 NAT 的 VPC；或 `vpc_id=vpc-...`）、`schedule_timezone`（默认 `Asia/Shanghai`，每天 02:00 运行）。
+Optional CDK context: `schedule_enabled=false` (turns the daily schedule off), `enable_fargate=true` (Crawl4AI collector; creates a VPC with public subnets only and no NAT, or use `vpc_id=vpc-...`), `schedule_timezone` (default `Asia/Shanghai`, runs daily at 02:00).
 
-### 3. 检索时按元数据过滤
+### 3. Filter on metadata at retrieval time
 
 ```python
 import boto3
@@ -125,7 +128,7 @@ rt = boto3.client("bedrock-agent-runtime")
 rt.retrieve(
     knowledgeBaseId="ABCDEFGHIJ",
     retrievalQuery={"text": "What are the data integrity expectations for audit trails?"},
-    # 托管知识库用 managedSearchConfiguration（vectorSearchConfiguration 会被拒绝）
+    # managed knowledge bases take managedSearchConfiguration (vectorSearchConfiguration is rejected)
     retrievalConfiguration={"managedSearchConfiguration": {"numberOfResults": 5, "filter": {"andAll": [
         {"equals": {"key": "status", "value": "current"}},
         {"greaterThanOrEquals": {"key": "publish_date", "value": 20230101}},
@@ -134,12 +137,12 @@ rt.retrieve(
 )
 ```
 
-## 添加站点
+## Adding a site
 
-1. 在站点清单（如 `config/sites.yaml`）加一项：
+1. Add an entry to the site list (for example `config/sites.yaml`):
 
    ```yaml
-   - id: example-guidance          # 小写字母/数字/-，唯一
+   - id: example-guidance          # lowercase letters, digits and -, unique
      name: Example Guidance
      url: https://example.com/guidance/
      category: regulation-guidance
@@ -154,88 +157,108 @@ rt.retrieve(
      access: public                # public | licensed
      static_metadata: {agency: Example Agency, region: US}
    ```
-2. 本地校验：`python -c "from crawl2rag.config import load_sites; load_sites('config/sites.yaml')"`（`cdk synth` 也会先校验，配置错误不会部署）。
-3. `npx aws-cdk@2 deploy -c sites_config=config/sites.yaml`。站点清单打包在 Lambda 里，改清单需要重新部署。
-4. 删除站点后运行 `python scripts/reconcile.py config/sites.yaml --apply`，把该站点的文档标为 `withdrawn`。
+2. Validate it locally: `python -c "from crawl2rag.config import load_sites; load_sites('config/sites.yaml')"` (`cdk synth` validates first too, so a broken list is never deployed).
+3. `npx aws-cdk@2 deploy -c sites_config=config/sites.yaml`. The site list is bundled into the Lambdas, so changing it needs a deploy.
+4. After removing a site, run `python scripts/reconcile.py config/sites.yaml --apply` to mark its documents `withdrawn`.
 
-从表格批量生成：`python scripts/import_xlsx.py SITES.xlsx examples/pharma/import_rules.yaml -o config/sites.yaml`（规则文件定义 sheet、列名、API / 中国区 / 授权站点列表）。
+Generate a site list from a spreadsheet: `python scripts/import_xlsx.py SITES.xlsx examples/pharma/import_rules.yaml -o config/sites.yaml` (the rules file defines the sheet, the column names and the lists of API, China and licensed sites).
 
-调度说明：调度器每天运行一次；`weekly` / `monthly` 按站点 id 的哈希分散到一周/一个月中的不同日期，避免同一天提交所有站点。调度是无状态的，某天失败会等到下一个周期（可用 `force` 手动补）。
+Scheduling: the scheduler runs once a day; `weekly` / `monthly` sites are spread over the days of the week or month by a hash of the site id, so not every site is submitted on the same day. The schedule is stateless: a failed day waits for the next cycle (use `force` to catch up by hand).
 
-## 元数据 schema
+## Metadata schema
 
-`config/metadata_schema.example.json` 是一个 JSON Schema，每个属性带两个扩展键：
+`config/metadata_schema.example.json` is a JSON Schema; each property has two extension keys:
 
-- `x-source`：`extract`（交给 Firecrawl JSON 抽取）、`pipeline`（流水线填写：`source_url`、`crawl_date`、`content_hash`、`access` 等）、`both`（`status`：抽取结果作为提示，例如页面写着 draft guidance 就生成 `draft` 版本，最终值由流水线决定）。
-- `x-embed: true`：设置 `includeForEmbedding`，把值加入向量文本（适合 title、agency、topics）。
+- `x-source`: `extract` (asked from the Firecrawl JSON extractor), `pipeline` (set by the pipeline: `source_url`, `crawl_date`, `content_hash`, `access` and so on), or `both` (`status`: the extracted value is a hint, for example a page that says draft guidance yields a `draft` version, and the pipeline decides the final value).
+- `x-embed: true`: sets `includeForEmbedding`, so the value is added to the embedded text (good for title, agency, topics).
 
-同名字段的取值优先级：LLM 抽取结果 < 站点清单的 `static_metadata` < 流水线字段。站点清单里写了 `agency: FDA`，抽取结果再怎么写机构全称，sidecar 里都是 `FDA`，按机构过滤才不会漏。`process` 会跳过正文没变的页面，所以改了 `static_metadata` 之后，运行 `python scripts/apply_static_metadata.py SITES --apply` 更新现有文档，再运行 `scripts/sync.py`。
+When several sources set the same attribute: LLM extraction < the site list's `static_metadata` < pipeline attributes. If the site list says `agency: FDA`, the sidecar says `FDA` however the extractor spells the agency, so agency filters do not miss documents. `static_metadata` cannot set pipeline attributes (`status`, `access`, `site_id` and so on); validation rejects such a site list. `process` skips pages whose text did not change, so after editing `static_metadata`, run `python scripts/apply_static_metadata.py SITES --apply` to update the existing documents, then `scripts/sync.py`.
 
-JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit Lambda 的 `FIRECRAWL_EXTRACT` 设为 `false`。
+JSON extraction costs extra Firecrawl credits per page; to turn it off, set `FIRECRAWL_EXTRACT` of the submit Lambda to `false`.
 
-## 脚本
+## Scripts
 
-| 脚本 | 用途 |
+| Script | Purpose |
 |---|---|
-| `scripts/dry_run.py` | 本地端到端演示（moto，无需 AWS） |
-| `scripts/reconcile.py SITES [--apply\|--delete]` | 清单中删除（或改为 licensed）的站点 → 文档标为 withdrawn 并移到 archive/；`--delete` 同时删除 archive/ 副本。默认只报告，有漂移时 exit 1 |
-| `scripts/evaluate.py eval/golden.example.json [--current-only] [--min-hit-rate 0.8]` | 黄金集评估 hit@k 和 MRR |
-| `scripts/sync.py [--no-wait]` | 本地立即触发摄取并等待结果；有文档失败时 exit 1 |
-| `scripts/import_xlsx.py` | 从表格生成站点清单 |
-| `scripts/create_kb.py` | 幂等创建托管知识库、服务角色和 S3 数据源，ID 写入 `.env` |
-| `scripts/kb_info.py` | 打印知识库 ARN / ID / 数据源 ID / Region（接入 AWS Quick 用），只输出到终端 |
-| `scripts/apply_static_metadata.py SITES [--apply]` | 把站点清单的 `static_metadata` 写回当前版本的 kb/ sidecar（正文没变的文档不会重新处理）。默认只报告，有差异时 exit 1 |
-| `scripts/draw_architecture.py [ICON_DIR]` | 用官方 AWS 架构图标重新生成架构图（SVG + PNG）；不给图标目录时自动下载固定版本，PNG 需要 Google Chrome |
+| `scripts/dry_run.py` | Local end-to-end demo (moto, no AWS) |
+| `scripts/reconcile.py SITES [--apply\|--delete]` | Sites removed from the list (or made licensed) → their documents become withdrawn and move to archive/; `--delete` also deletes the archive/ copies. Reports only by default, exits 1 on drift |
+| `scripts/evaluate.py eval/golden.example.json [--current-only] [--min-hit-rate 0.8]` | Golden-set evaluation, hit@k and MRR |
+| `scripts/sync.py [--no-wait]` | Start an ingestion job now and wait for it; exits 1 if any document fails |
+| `scripts/import_xlsx.py` | Generate a site list from a spreadsheet |
+| `scripts/create_kb.py` | Idempotently create the managed knowledge base, its service role and the S3 data source; writes the IDs to `.env` |
+| `scripts/kb_info.py` | Print the knowledge base ARN / ID, data source ID and Region (for AWS Quick); terminal output only |
+| `scripts/apply_static_metadata.py SITES [--apply]` | Write the site list's `static_metadata` back to the current kb/ sidecars (documents whose text did not change are not processed again). Reports only by default, exits 1 on differences |
+| `scripts/build_collector_image.py` | Build the Crawl4AI image in CodeBuild (arm64) and push it to ECR |
+| `scripts/compare_collectors.py` | Compare Crawl4AI and Firecrawl output on the same pages |
+| `scripts/draw_architecture.py [ICON_DIR]` | Regenerate the architecture diagram (SVG + PNG) with the official AWS Architecture Icons; downloads the pinned icon release if no directory is given; the PNG needs Google Chrome |
 
-脚本从环境变量或被 git 忽略的 `.env` 读取配置（见 `.env.example`）。
+Scripts read their settings from environment variables or the git-ignored `.env` (see `.env.example`).
 
-## 中国区说明
+Lambda dependencies: edit `requirements-lambda.in`, then regenerate the hash-pinned `requirements-lambda.txt` with the command at the top of that file.
 
-- 中国区（北京、宁夏）**没有 Amazon Bedrock，因此也没有 Bedrock Knowledge Base**。可以复用采集、S3、版本处理部分，把最后一步换成 Amazon OpenSearch Service 向量索引：增加一个 indexer（分块 + embedding + 写 OpenSearch），在 OpenSearch 中按 `status` 等字段过滤。该 indexer 尚未实现（TODO）。
-- 中国区站点用 **Crawl4AI 跑在 Fargate**（`-c enable_fargate=true`），不使用 Firecrawl SaaS，因此也不需要 webhook。部署前请确认所用服务（如 EventBridge Scheduler、API Gateway HTTP API）在目标中国区区域可用。
-- 许可：**Crawl4AI** 是 Apache-2.0，另附署名要求，分发或公开使用时须在 NOTICE/README 等显著位置注明：“This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).” 本仓库已在 NOTICE 和 Crawl4AI 任务的命令行输出中包含该声明。**自托管 Firecrawl** 是 AGPL-3.0；如果修改它并通过网络提供服务，需要按 AGPL 公开修改后的源码，使用前请确认合规要求。crawl2rag 只通过 HTTP 调用 Firecrawl（`FIRECRAWL_API_URL` 可指向自托管实例）。
+## China Regions
 
-## 何时加入 Step Functions（可选，默认不包含）
+- The China Regions (Beijing, Ningxia) **have no Amazon Bedrock, so no Bedrock Knowledge Bases**. The collection, S3 and versioning parts can be reused with the last step replaced by an Amazon OpenSearch Service vector index: add an indexer (chunking + embedding + writes to OpenSearch) and filter on `status` and other fields in OpenSearch. That indexer is not implemented yet (TODO).
+- China sites use **Crawl4AI on Fargate** (`-c enable_fargate=true`) instead of Firecrawl SaaS, so no webhook is needed. Before deploying, check that the services used (for example EventBridge Scheduler and API Gateway HTTP APIs) are available in the target China Region.
+- Licenses: **Crawl4AI** is Apache-2.0 with an attribution requirement: when you distribute or publicly use it, state prominently (in NOTICE, README or similar): "This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai)." This repository includes the statement in NOTICE and in the command-line output of the Crawl4AI task. **Self-hosted Firecrawl** is AGPL-3.0: if you modify it and offer it over a network, the AGPL requires you to publish your modified source; check your compliance requirements first. crawl2rag only calls Firecrawl over HTTP (`FIRECRAWL_API_URL` can point to a self-hosted instance).
 
-默认栈用 SQS + Lambda + webhook 就够了。以下情况再加 Step Functions：
+## When to add Step Functions (optional, not included)
 
-- **人工审核**：新版本先以 `draft` 进入，等待审核人批准（`waitForTaskToken`）后再改为 `current` 并触发摄取。适合法规类内容要求“发布前复核”的场景。
-- **超大回填**：用 Distributed Map 并发跑成千上万个 URL 或站点（例如首次导入或换 embedding 模型后全量重建），并控制并发和失败容忍度。
-- **审计可见性**：需要在控制台看到每次运行的每一步、输入输出和失败点，并长期保留执行历史时。
+SQS + Lambda + webhook is enough for the default stack. Add Step Functions when you need:
 
-## 安全
+- **Human review**: new versions enter as `draft` and wait for a reviewer's approval (`waitForTaskToken`) before they become `current` and trigger ingestion. Useful when regulatory content must be reviewed before publication.
+- **Very large backfills**: Distributed Map runs thousands of URLs or sites in parallel (for example the first import, or a full rebuild after changing the embedding model) with controlled concurrency and failure tolerance.
+- **Audit visibility**: when you need every step of every run, with inputs, outputs and failure points, visible in the console and kept as long-term execution history.
 
-- **推荐启用 GuardDuty Malware Protection for S3**（未放在 CDK 中）：对该桶（至少 `raw/` 前缀）开启扫描，抓取到的 PDF/附件在进入知识库前先被扫描；可根据扫描结果标签（`GuardDutyMalwareScanStatus`）在桶策略里拒绝读取被感染的对象。
-- webhook 走 API Gateway HTTP API（`POST /firecrawl`，带限流），不用公开的 Lambda Function URL：Lambda 权限只授予这个 API，而不是 `Principal: *`，部分组织会自动移除公开的 Lambda 权限。每个请求都先校验 HMAC 签名，再校验 `site_id` 在清单中、页面 URL 属于该站点域名，然后才写入 S3。
-- 密钥只放在 Secrets Manager（Firecrawl key、webhook secret）或被忽略的 `.env`；代码和日志里不出现密钥。
-- 桶：开启版本控制、阻止公共访问、强制 TLS、SSE-S3；`raw/` 的非当前版本 365 天后过期。DynamoDB 开启 PITR。
-- 只采集公开内容；`access: licensed` 的站点永不抓取。Firecrawl 遵守 robots.txt；Crawl4AI 任务开启 `check_robots_txt` 并限速。
+## Security
 
-## 限制与 TODO
+- **Turn on GuardDuty Malware Protection for S3** (not in the CDK stack): scan the bucket (at least the `raw/` prefix), so crawled PDFs and attachments are scanned before they reach the knowledge base; the bucket policy can deny reads of infected objects based on the scan result tag (`GuardDutyMalwareScanStatus`).
+- The webhook is an API Gateway HTTP API route (`POST /firecrawl`, throttled, with access logs) rather than a public Lambda Function URL: the Lambda permission is granted to this API only, not to `Principal: *`, which some organizations remove automatically.
+- The webhook refuses every request while the secret is unset, still the deploy-time placeholder `REPLACE_ME`, or shorter than 16 characters (503 and an error log), so nobody can sign with the public placeholder between the deploy and the moment you store the real secret. After that, every request must carry a valid HMAC signature, then its `site_id` must be in the site list and the page URL on that site's domain, before anything is written to S3. Signature failures are logged with the source IP and request ID.
+- Two checks guard writing and publishing: sites with `access: licensed` are refused on every write path (webhook, single-page scrape, Crawl4AI CLI), and `process` publishes only `raw/` objects of public sites in the site list.
+- `static_metadata` cannot set pipeline attributes (`status`, `access`, `site_id` and so on): validation rejects it, and `apply_static_metadata.py` skips those keys too.
+- Secrets live only in Secrets Manager (Firecrawl key, webhook secret) or the ignored `.env`; they never appear in code or logs.
+- Lambda dependencies are pinned with versions and hashes in `requirements-lambda.txt` (generated from `requirements-lambda.in`), so pip installs in hash-checking mode and accepts no other artifact, from any index.
+- Knowledge base service role: every run of `create_kb.py` rewrites the trust policy (Bedrock knowledge bases of this account only) and the permission policy (`ListBucket` limited to the `kb/` prefix, `GetObject` on `kb/*` only).
+- Bucket: versioning, Block Public Access, TLS enforced, SSE-S3; noncurrent versions under `raw/` expire after 365 days. DynamoDB has PITR.
+- Only public content is collected; sites with `access: licensed` are never crawled. Firecrawl honors robots.txt; Crawl4AI tasks enable `check_robots_txt` and rate limiting.
+- The local search page of the demo (`demo/search_ui/`) listens on 127.0.0.1 only and checks Host, Origin and Content-Type, which blocks DNS rebinding and cross-site requests.
 
-- `collector: api` 只是 stub（各官方 API 的入口列在 `src/crawl2rag/collectors/api.py`）。
-- Firecrawl 签名不含时间戳，理论上可以重放；写入是幂等的（确定性 key + 内容哈希），重放不会产生新版本。需要更严时可记录 `webhookId` 并拒绝重复。
-- 中国区 OpenSearch indexer 未实现。
-- 同一内容出现在两个 URL 时只做精确去重（哈希），不做近似去重。
+### Known trade-offs
 
-## Crawl4AI 采集器设置与对比
+These points come from an AWS Security Agent scan; they are deliberate PoC trade-offs, so review them before production use:
 
-Crawl4AI 按站点调整页面处理（Firecrawl 忽略这些设置）：
+- **One webhook secret for all sites**: Firecrawl has one webhook signing secret per team, so it cannot be split per site. Whoever holds it can write or withdraw pages for any listed site (a validly signed `removed` event is the normal path for a page that disappeared). Rotate it in the Firecrawl console and in Secrets Manager; the Lambdas pick it up within 5 minutes.
+- **Site scope is checked by host name**: `same_site` accepts the site's host and its subdomains, regardless of path. Do not list a public site on the same host as a `licensed` one.
+- **Crawl4AI tasks run in public subnets**: to avoid NAT cost, the default VPC has public subnets only and tasks get a public IP; the security group allows egress only, no inbound rules. For production, use `-c vpc_id=...` with private subnets behind a NAT.
+- **Log retention**: Lambda, container and API access logs are kept 30 days and deleted with the stack. The bucket has no S3 server access logs and no CloudTrail data events (they cost extra); turn them on at the account level if you need object-level audit.
+- **Admin scripts run with the operator's credentials**: `reconcile.py --delete` and `apply_static_metadata.py --apply` rewrite or delete live documents. CloudTrail records management calls; S3 object writes are recorded only with data events. For production, give these scripts a dedicated role.
+
+## Limitations and TODO
+
+- `collector: api` is a stub (the entry points of the official APIs are listed in `src/crawl2rag/collectors/api.py`).
+- Firecrawl signatures carry no timestamp, so replay is possible in theory; writes are idempotent (deterministic keys + content hash), so a replay creates no new version. For a stricter check, record `webhookId` and reject duplicates.
+- The China-Region OpenSearch indexer is not implemented.
+- The same content at two URLs is deduplicated only when identical (hash), not when near-identical.
+
+## Crawl4AI collector settings and comparison
+
+Crawl4AI page handling is tuned per site (Firecrawl ignores these settings):
 
 ```yaml
     crawl4ai:
-      wait_for: "css:article.page h1"   # JavaScript 渲染的页面：等正文出现
-      target_elements: ["article.page"] # 只把这些元素转成 Markdown，仍跟随全页链接
+      wait_for: "css:article.page h1"   # pages rendered by JavaScript: wait for the content
+      target_elements: ["article.page"] # only these elements become Markdown; links on the whole page are still followed
       excluded_selector: "aside, form"
-      markdown: raw                     # fit（剪枝，默认）或 raw
+      markdown: raw                     # fit (pruned, default) or raw
 ```
 
-可选的 LLM 元数据抽取（`crawl2rag.extract`，Bedrock Converse + 同一 metadata schema）：本地 `--extract-model us.amazon.nova-lite-v1:0`，Fargate 用 `-c extract_model_id=...`。与 Firecrawl 的对比结果见 [docs/collector-comparison.md](docs/collector-comparison.md)，复现脚本 `scripts/compare_collectors.py`。
+Optional LLM metadata extraction (`crawl2rag.extract`, Bedrock Converse with the same metadata schema): `--extract-model us.amazon.nova-lite-v1:0` locally, `-c extract_model_id=...` on Fargate. The comparison with Firecrawl is in [docs/collector-comparison.md](docs/collector-comparison.md) (in Chinese); `scripts/compare_collectors.py` reproduces it.
 
-## 接入 AWS Quick
+## Connecting AWS Quick
 
-见 [docs/quick-integration.md](docs/quick-integration.md)。用 `python scripts/kb_info.py` 取得知识库 ARN。
+See [docs/quick-integration.md](docs/quick-integration.md) (in Chinese). `python scripts/kb_info.py` prints the knowledge base ARN.
 
-## 致谢
+## Acknowledgements
 
-复用代码的来源与许可见 [NOTICE](NOTICE)：aws-samples/sample-crawl4ai-bedrock-knowledge-base（MIT-0）和 luminati-io/bedrock-web-kb-brightdata（MIT-0）。
+Sources and licenses of reused code are listed in [NOTICE](NOTICE): aws-samples/sample-crawl4ai-bedrock-knowledge-base (MIT-0) and luminati-io/bedrock-web-kb-brightdata (MIT-0).
