@@ -13,11 +13,14 @@
   html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 'Amazon Ember', 'PingFang SC', 'Helvetica Neue', Arial, sans-serif; }
   body.replay * { transition: none !important; animation: none !important; }
   code, pre { font-family: 'SF Mono', Menlo, Monaco, monospace; }
-  header { height: 58px; background: var(--ink); color: #fff; display: flex; align-items: center; gap: 14px; padding: 0 28px; }
+  header { min-height: 58px; background: var(--ink); color: #fff; display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 10px 28px; }
   header .logo { color: var(--orange); font-weight: 700; font-size: 20px; }
   header .ttl { font-size: 17px; font-weight: 500; }
   header .chips { margin-left: auto; display: flex; gap: 8px; }
   header .chips span { font-size: 13px; padding: 3px 10px; border-radius: 12px; background: #34445A; color: #D5DBE3; }
+  header .lang { display: flex; border: 1px solid #5F6B7A; border-radius: 8px; overflow: hidden; flex: none; }
+  header .lang button { background: transparent; color: #D5DBE3; border: 0; font: inherit; font-size: 13px; padding: 4px 12px; cursor: pointer; }
+  header .lang button.on { background: var(--orange); color: #16191F; font-weight: 700; }
   main { max-width: 1480px; margin: 0 auto; padding: 22px 28px; }
   .search { display: flex; gap: 12px; }
   .box { flex: 1; position: relative; }
@@ -88,6 +91,7 @@
 <header>
   <span class="logo">crawl2rag</span><span class="ttl" data-t="heading">知识库检索</span>
   <div class="chips"><span id="c-kb">Bedrock 托管知识库</span><span id="c-region"></span><span id="c-docs"></span></div>
+  <div class="lang" id="lang" role="group"><button type="button" data-lang="zh">中文</button><button type="button" data-lang="en">English</button></div>
 </header>
 <main>
   <form class="search" id="form" autocomplete="off">

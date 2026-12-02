@@ -1,6 +1,4 @@
 const $ = (id) => document.getElementById(id);
-const LANG = (window.LANG || new URLSearchParams(location.search).get('lang')
-  || ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en')) === 'zh' ? 'zh' : 'en';
 const STRINGS = {
   zh: { title: 'crawl2rag 知识库检索', heading: '知识库检索', search: '检索', agency: '机构', category: '类别',
     since: '发布日期不早于', current: '只看当前版本', return: '返回', filterHead: 'RETRIEVE 过滤条件', chunks: '返回分块',
@@ -8,7 +6,8 @@ const STRINGS = {
     placeholder: '输入问题，例如：How often should audit trails be reviewed?', searching: '正在检索…',
     failed: '检索失败：', hint: '输入问题后按“检索”，结果来自 Bedrock 知识库的 Retrieve 接口',
     meta: (n) => `<b>${n}</b> 个分块 · 按相关度排序`, published: '发布', crawled: '采集',
-    noMatch: '没有匹配的分块。试试放宽过滤条件。', noFilter: '（无过滤，检索全部当前文档）' },
+    noMatch: '没有匹配的分块。试试放宽过滤条件。', noFilter: '（无过滤，检索全部当前文档）',
+    langLabel: '语言' },
   en: { title: 'crawl2rag knowledge base search', heading: 'Knowledge base search', search: 'Search', agency: 'Agency',
     category: 'Category', since: 'Published on or after', current: 'Current versions only', return: 'Return',
     filterHead: 'RETRIEVE FILTER', chunks: 'chunks returned', took: 'time', all: 'All', kb: 'Bedrock managed KB',
@@ -16,14 +15,18 @@ const STRINGS = {
     placeholder: 'Ask a question, for example: How often should audit trails be reviewed?', searching: 'Searching…',
     failed: 'Search failed: ', hint: 'Type a question and press Search. Results come from the Retrieve API of the Bedrock knowledge base',
     meta: (n) => `<b>${n}</b> chunks · by relevance`, published: 'published', crawled: 'crawled',
-    noMatch: 'No matching chunks. Try wider filters.', noFilter: '(no filter: all current documents)' },
+    noMatch: 'No matching chunks. Try wider filters.', noFilter: '(no filter: all current documents)',
+    langLabel: 'Language' },
 };
-const T = STRINGS[LANG];
-document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
-document.title = T.title;
-document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = T[el.dataset.t]; });
-document.getElementById('q').placeholder = T.placeholder;
-const ALL = T.all;
+function storedLang() {
+  try { return localStorage.getItem('crawl2rag-lang'); } catch { return null; }
+}
+function normalizeLang(value) { return value === 'zh' ? 'zh' : 'en'; }
+// An explicit choice wins over the browser: window.LANG (replay), ?lang=, then the saved choice.
+let LANG = normalizeLang(window.LANG || new URLSearchParams(location.search).get('lang')
+  || storedLang() || ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'));
+let T = STRINGS[LANG];
+let ALL = T.all;
 let S = {
   info: { kb_id: '', region: '', agency: [], category: [], documents: 0 },
   query: '', caret: false, focus: false,
@@ -157,6 +160,37 @@ function render() {
 }
 
 // ---- live mode -----------------------------------------------------------------------------
+function applyLang(lang) {
+  LANG = normalizeLang(lang);
+  T = STRINGS[LANG];
+  ALL = T.all;
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+  document.title = T.title;
+  document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = T[el.dataset.t]; });
+  $('q').placeholder = T.placeholder;
+  const group = $('lang');
+  group.setAttribute('aria-label', T.langLabel);
+  for (const b of group.querySelectorAll('button')) {
+    const on = b.dataset.lang === LANG;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  render();
+}
+function chooseLang(lang) {
+  try { localStorage.setItem('crawl2rag-lang', normalizeLang(lang)); } catch { /* private mode */ }
+  const url = new URL(location.href);
+  url.searchParams.set('lang', normalizeLang(lang));
+  history.replaceState(null, '', url);
+  applyLang(lang);
+}
+$('lang').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-lang]');
+  if (!b || b.dataset.lang === LANG) return;
+  e.stopPropagation();
+  chooseLang(b.dataset.lang);
+});
+
 async function search() {
   S.query = $('q').value; S.loading = true; S.error = null; render();
   const f = S.filters;
@@ -191,5 +225,7 @@ function live() {
 // ---- replay mode (demo video): the player sets the whole state for each frame ---------------
 window.replay = (state) => { S = { ...S, ...state, filters: { ...S.filters, ...(state.filters || {}) } }; render(); };
 window.rect = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
-if (new URLSearchParams(location.search).has('replay') || window.REPLAY) { document.body.classList.add('replay'); render(); }
-else live();
+const replay = new URLSearchParams(location.search).has('replay') || window.REPLAY;
+if (replay) document.body.classList.add('replay');
+applyLang(LANG);
+if (!replay) live();
