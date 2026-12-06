@@ -4,7 +4,7 @@ from crawl2rag import layout, sidecar
 from crawl2rag.collectors.base import Page
 from crawl2rag.processor import process_raw
 from crawl2rag.storage import RawWriter
-from crawl2rag.versioning import Action, Status, VersionRecord, plan_transition
+from crawl2rag.versioning import Action, Status, VersionRecord, VersionStore, plan_transition
 from tests.conftest import BUCKET
 
 
@@ -116,3 +116,40 @@ def test_extracted_draft_label_does_not_set_lifecycle(aws, schema, sites):
     attrs = sidecar.read_sidecar(json.loads(aws["s3"].get_object(
         Bucket=BUCKET, Key=layout.sidecar_key(layout.kb_key(out.doc_key, 1)))["Body"].read()))
     assert attrs["doc_status"] == "draft" and attrs["status"] == "current"
+
+
+def test_lifecycle_fields_and_change_log(aws, schema, sites):
+    site = sites.get("example-docs")
+    ticks = iter(f"2026-12-0{d}T08:00:00.000Z" for d in range(1, 10))
+    store = VersionStore(aws["table"], changes_table=aws["changes"], clock=lambda: next(ticks))
+
+    def crawl(markdown, change="changed"):
+        return process_raw(aws["s3"], BUCKET, _write(aws, schema, site, markdown, change=change), store, schema)
+
+    doc = crawl("# A\n\nv1").doc_key               # 12-01 created
+    crawl("# A\n\nv1")                             # unchanged: no clock tick, no event
+    crawl("# A\n\nv2")                             # 12-02 updated
+    crawl("", change="removed")                    # 12-03 withdrawn
+    crawl("# A\n\nv3")                             # 12-04 reappeared
+
+    h = {r.version: r for r in store.history(doc)}
+    assert (h[1].created_at, h[1].reason) == ("2026-12-01T08:00:00.000Z", "first version")
+    assert (h[1].status, h[1].status_changed_at, h[1].retire_reason) == (
+        Status.SUPERSEDED, "2026-12-02T08:00:00.000Z", "content changed")
+    assert (h[2].status, h[2].status_changed_at, h[2].retire_reason) == (
+        Status.WITHDRAWN, "2026-12-03T08:00:00.000Z", "page removed")
+    assert (h[3].reason, h[3].status, h[3].title, h[3].collector) == ("reappeared after withdrawn", Status.CURRENT, "A", "test")
+
+    events = [(i["day"], i["event"], int(i["version"]), i.get("previous_version"))
+              for day in ("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04") for i in store.changes(day)]
+    assert events == [("2026-12-01", "created", 1, None), ("2026-12-02", "updated", 2, 1),
+                      ("2026-12-03", "withdrawn", 2, None), ("2026-12-04", "reappeared", 3, 2)]
+    item = store.changes("2026-12-02")[0]
+    assert (item["site_id"], item["title"], item["reason"]) == ("example-docs", "A", "content changed")
+
+
+def test_no_change_log_without_table(aws, schema, sites):
+    store = VersionStore(aws["table"])
+    out = process_raw(aws["s3"], BUCKET, _write(aws, schema, sites.get("example-docs"), "# A"), store, schema)
+    assert out.action == "create" and store.latest(out.doc_key).created_at
+    assert aws["changes"].scan()["Items"] == []

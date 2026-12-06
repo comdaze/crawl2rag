@@ -6,7 +6,7 @@ import pytest
 from moto import mock_aws
 
 from crawl2rag.config import SiteList, load_metadata_schema, load_sites
-from crawl2rag.versioning import TABLE_DEFINITION, VersionStore
+from crawl2rag.versioning import CHANGES_TABLE_DEFINITION, TABLE_DEFINITION, VersionStore
 
 ROOT = Path(__file__).resolve().parents[1]
 BUCKET = "my-bucket"
@@ -40,5 +40,7 @@ def aws():
         s3 = boto3.client("s3", region_name=REGION)
         s3.create_bucket(Bucket=BUCKET)
         s3.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
-        table = boto3.resource("dynamodb", region_name=REGION).create_table(TableName="versions", **TABLE_DEFINITION)
-        yield {"s3": s3, "table": table, "store": VersionStore(table)}
+        ddb = boto3.resource("dynamodb", region_name=REGION)
+        table = ddb.create_table(TableName="versions", **TABLE_DEFINITION)
+        changes = ddb.create_table(TableName="changes", **CHANGES_TABLE_DEFINITION)
+        yield {"s3": s3, "table": table, "changes": changes, "store": VersionStore(table, changes_table=changes)}

@@ -29,6 +29,33 @@ Design notes:
 - **Commit order**: S3 is written first (the new version, then the old version copied to archive/ and deleted from kb/), and the conditional DynamoDB transaction comes last. A retry after a failure part way redoes the work idempotently.
 - **Ingestion debounce**: each change sends one small message to the ingest queue; the ingest Lambda merges them in a 5-minute batch window, so one crawl triggers one `StartIngestionJob`. If a job is already running, the batch fails and is retried after the visibility timeout.
 
+## Document lifecycle and versions
+
+Every page collected becomes a document (`doc_key` = site id + a slug of the normalized URL), and every content change becomes a new version. `process` decides the transitions (`src/crawl2rag/versioning.py`):
+
+| What happened | Result | Change log event |
+|---|---|---|
+| A page is collected for the first time | v1, `current` | `created` |
+| The normalized text did not change (SHA-256) | nothing; no new version, no new embedding | — |
+| The text changed | new version `current`; the old one becomes `superseded` and moves to `archive/` | `updated` |
+| The page disappeared (Firecrawl reports `removed`), or its site left the site list / became licensed (`reconcile.py --apply`) | `withdrawn`, moved to `archive/` | `withdrawn` |
+| A withdrawn page comes back | new version `current` | `reappeared` |
+
+Where it is stored:
+
+- **`versions` table** (DynamoDB): one item per version with status, content hash, crawl date, source URL, `supersedes` / `superseded_by`, `archived_key`, and when and why it was created and retired (`created_at`, `reason`, `status_changed_at`, `retire_reason`), plus title and collector.
+- **Change log table** (DynamoDB, partition key = UTC day): one append-only item per event, written in the same transaction as the version change. A version item is updated in place when it is retired; the change log keeps every event.
+- **S3**: `kb/` holds only the current version of each document (the knowledge base data source), `archive/` every older version with its sidecar; the bucket is versioned.
+- **Knowledge base**: every chunk carries `status`, `kb_version` and `doc_key` metadata.
+- **SNS**: one message per status change, with `status`, `site_id` and `priority` attributes for subscription filters.
+
+How to see it:
+
+- **Search page, Document lifecycle tab** (`web/search/`, see below): documents per status, changes of the last 7 / 30 / 90 days filtered by site and event, and a table per site.
+- **Version history** (from a search result or a change): the timeline of every version with when and why it was created, superseded or withdrawn, and a line diff between any two versions, read from `kb/` and `archive/`.
+
+Versions written before the change log existed have no times or reasons. `python scripts/backfill_lifecycle.py --apply` fills them in from the S3 version history of their `kb/` and `archive/` objects and writes their change log items; why an old version was withdrawn was never stored, so it shows as "not recorded". Versions whose archive copy was deleted (`reconcile.py --delete`) keep their history, but their text cannot be compared.
+
 ## Collector routing
 
 | Condition (checked in order) | Collector | Notes |
@@ -137,13 +164,14 @@ rt.retrieve(
 
 ### 4. Search page on AWS Amplify (optional)
 
-`web/search/` is a small search page for the knowledge base: a static page (`public/`) and a Node.js API (`server.mjs`) that calls Retrieve and reads the facet values (agency, category) from the `kb/` sidecars. It is hosted on AWS Amplify Gen 3 with the Node.js adapter (`/api/*` goes to the server, the rest is static) and is gated with IAM Identity Center sign-in. The browser never gets AWS credentials: the server runs with an IAM role that may only call Retrieve on this knowledge base and read `kb/`.
+`web/search/` is a small search page for the knowledge base: a static page (`public/`) and a Node.js API (`server.mjs`) that calls Retrieve and reads the facet values (agency, category) from the `kb/` sidecars. Its Document lifecycle tab and version history read the `versions` and change log tables and the `archive/` prefix (see [Document lifecycle and versions](#document-lifecycle-and-versions)). It is hosted on AWS Amplify Gen 3 with the Node.js adapter (`/api/*` goes to the server, the rest is static) and is gated with IAM Identity Center sign-in. The browser never gets AWS credentials: the server runs with an IAM role that may only call Retrieve on this knowledge base, read `kb/` and `archive/`, and query the two tables (scan the `versions` table for the per-site counts).
 
 Run it locally first (Node.js 22 or later, your AWS credentials; listens on 127.0.0.1:8765):
 
 ```bash
 cd web/search && npm ci
-printf 'KB_ID=%s\nKB_BUCKET=%s\nKB_REGION=%s\nAWS_PROFILE=%s\n' "$KB_ID" "$BUCKET_NAME" us-east-1 <profile> > .env.local
+printf 'KB_ID=%s\nKB_BUCKET=%s\nKB_REGION=%s\nVERSIONS_TABLE=%s\nCHANGES_TABLE=%s\nAWS_PROFILE=%s\n' \
+  "$KB_ID" "$BUCKET_NAME" us-east-1 "$TABLE_NAME" "$CHANGES_TABLE_NAME" <profile> > .env.local
 npm run dev
 ```
 
@@ -155,7 +183,8 @@ APP=crawl2rag-search ACCOUNT_ID=123456789012 REGION=us-east-1
 for ENV in preview production; do
   for f in trust-policy permissions-policy; do
     sed -e "s/__ACCOUNT_ID__/${ACCOUNT_ID}/g" -e "s/__REGION__/${REGION}/g" -e "s/__APP__/${APP}/g" \
-        -e "s/__ENV__/${ENV}/g" -e "s/__KB_ID__/${KB_ID}/g" -e "s/__BUCKET__/${BUCKET_NAME}/g" iam/${f}.json > /tmp/${f}-${ENV}.json
+        -e "s/__ENV__/${ENV}/g" -e "s/__KB_ID__/${KB_ID}/g" -e "s/__BUCKET__/${BUCKET_NAME}/g" \
+        -e "s/__VERSIONS_TABLE__/${TABLE_NAME}/g" -e "s/__CHANGES_TABLE__/${CHANGES_TABLE_NAME}/g" iam/${f}.json > /tmp/${f}-${ENV}.json
   done
   aws iam create-role --role-name ${APP}-${ENV}-amplify --assume-role-policy-document file:///tmp/trust-policy-${ENV}.json
   aws iam put-role-policy --role-name ${APP}-${ENV}-amplify --policy-name ${APP} --policy-document file:///tmp/permissions-policy-${ENV}.json
@@ -165,8 +194,11 @@ for ENV in preview production; do
   aws amplifygen3 env edit --env ${ENV} --role-arn arn:aws:iam::${ACCOUNT_ID}:role/${APP}-${ENV}-amplify
 done
 aws amplifygen3 integration connect custom --name crawl2rag_kb --arn arn:aws:bedrock:${REGION}:${ACCOUNT_ID}:knowledge-base/${KB_ID} \
-  --integ-env-var KB_ID=${KB_ID} --integ-env-var KB_BUCKET=${BUCKET_NAME} --integ-env-var KB_REGION=${REGION} -e preview -e production
+  --integ-env-var KB_ID=${KB_ID} --integ-env-var KB_BUCKET=${BUCKET_NAME} --integ-env-var KB_REGION=${REGION} \
+  --integ-env-var VERSIONS_TABLE=${TABLE_NAME} --integ-env-var CHANGES_TABLE=${CHANGES_TABLE_NAME} -e preview -e production
 ```
+
+`TABLE_NAME` and `CHANGES_TABLE_NAME` are in `.env` after `scripts/create_kb.py`. Without `VERSIONS_TABLE` and `CHANGES_TABLE` the page has no lifecycle tab. An app created before the lifecycle tab needs the two variables and the new policy statements: run the `sed` and `put-role-policy` lines above for each environment, then `aws amplifygen3 integ edit --name crawl2rag_kb --integ-env-var VERSIONS_TABLE=${TABLE_NAME} --integ-env-var CHANGES_TABLE=${CHANGES_TABLE_NAME}`, and deploy. The variables reach each environment with its next deployment.
 
 Then gate the environments with IAM Identity Center and deploy:
 
@@ -236,6 +268,7 @@ JSON extraction costs extra Firecrawl credits per page; to turn it off, set `FIR
 | `scripts/apply_static_metadata.py SITES [--apply]` | Write the site list's `static_metadata` back to the current kb/ sidecars (documents whose text did not change are not processed again). Reports only by default, exits 1 on differences |
 | `scripts/build_collector_image.py` | Build the Crawl4AI image in CodeBuild (arm64) and push it to ECR |
 | `scripts/compare_collectors.py` | Compare Crawl4AI and Firecrawl output on the same pages |
+| `scripts/backfill_lifecycle.py [--apply]` | Fill in times, reasons and change log items for versions written before the change log existed, from the S3 version history. Reports only by default, exits 1 if anything is missing; safe to run again |
 | `scripts/draw_architecture.py [ICON_DIR]` | Regenerate the English and Chinese architecture diagrams (`docs/architecture.*`, `docs/architecture.zh-CN.*`, SVG + PNG) with the official AWS Architecture Icons; downloads the pinned icon release if no directory is given; the PNG needs Google Chrome |
 
 Scripts read their settings from environment variables or the git-ignored `.env` (see `.env.example`).
@@ -263,6 +296,7 @@ SQS + Lambda + webhook is enough for the default stack. Add Step Functions when 
 - The webhook refuses every request while the secret is unset, still the deploy-time placeholder `REPLACE_ME`, or shorter than 16 characters (503 and an error log), so nobody can sign with the public placeholder between the deploy and the moment you store the real secret. After that, every request must carry a valid HMAC signature, then its `site_id` must be in the site list and the page URL on that site's domain, before anything is written to S3. Signature failures are logged with the source IP and request ID.
 - Two checks guard writing and publishing: sites with `access: licensed` are refused on every write path (webhook, single-page scrape, Crawl4AI CLI), and `process` publishes only `raw/` objects of public sites in the site list.
 - `static_metadata` cannot set pipeline attributes (`status`, `access`, `site_id` and so on): validation rejects it, and `apply_static_metadata.py` skips those keys too.
+- The change log is append-only for the pipeline: `process` may only `PutItem` on it, each item with a condition that it does not exist yet, so a version's history cannot be rewritten through the Lambda.
 - Secrets live only in Secrets Manager (Firecrawl key, webhook secret) or the ignored `.env`; they never appear in code or logs.
 - Lambda dependencies are pinned with versions and hashes in `requirements-lambda.txt` (generated from `requirements-lambda.in`), so pip installs in hash-checking mode and accepts no other artifact, from any index.
 - Knowledge base service role: every run of `create_kb.py` rewrites the trust policy (Bedrock knowledge bases of this account only) and the permission policy (`ListBucket` limited to the `kb/` prefix, `GetObject` on `kb/*` only).

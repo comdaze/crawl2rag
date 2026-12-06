@@ -93,6 +93,17 @@ class Crawl2RagStack(Stack):
                 projection_type=ddb.ProjectionType.ALL,
             )],
         )
+        # Append-only lifecycle log, one item per created / updated / reappeared / withdrawn event,
+        # written by process in the same transaction as the versions change (crawl2rag.versioning).
+        change_log = ddb.TableV2(
+            self, "ChangeLog",
+            partition_key=ddb.Attribute(name="day", type=ddb.AttributeType.STRING),
+            sort_key=ddb.Attribute(name="sk", type=ddb.AttributeType.STRING),
+            billing=ddb.Billing.on_demand(),
+            point_in_time_recovery_specification=ddb.PointInTimeRecoverySpecification(
+                point_in_time_recovery_enabled=True),
+            removal_policy=RemovalPolicy.RETAIN,
+        )
         topic = sns.Topic(self, "Changes", display_name="crawl2rag document changes", enforce_ssl=True)
 
         # Placeholder only. Set the real values after deploy:
@@ -195,6 +206,7 @@ class Crawl2RagStack(Stack):
 
         process_fn = fn("ProcessFn", "process", 120, {
             "TABLE_NAME": table.table_name,
+            "CHANGES_TABLE": change_log.table_name,
             "TOPIC_ARN": topic.topic_arn,
             "INGEST_QUEUE_URL": ingest_queue.queue_url,
         }, dead_letter_queue=process_dlq, retry_attempts=2)
@@ -202,6 +214,7 @@ class Crawl2RagStack(Stack):
         bucket.grant_read_write(process_fn, "kb/*")  # includes DeleteObject: archive moves
         bucket.grant_read_write(process_fn, "archive/*")
         table.grant_read_write_data(process_fn)
+        change_log.grant(process_fn, "dynamodb:PutItem")  # append only
         topic.grant_publish(process_fn)
         ingest_queue.grant_send_messages(process_fn)
         bucket.add_event_notification(
@@ -235,6 +248,7 @@ class Crawl2RagStack(Stack):
 
         CfnOutput(self, "BucketName", value=bucket.bucket_name)
         CfnOutput(self, "TableName", value=table.table_name)
+        CfnOutput(self, "ChangesTableName", value=change_log.table_name)
         CfnOutput(self, "WebhookUrl", value=webhook_endpoint)
         CfnOutput(self, "FirecrawlSecretArn", value=secret.secret_arn)
         CfnOutput(self, "TopicArn", value=topic.topic_arn)

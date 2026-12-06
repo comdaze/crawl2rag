@@ -18,7 +18,9 @@ logger = logging.getLogger(__name__)
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     s3 = runtime.client("s3")
-    store = VersionStore(runtime.table(runtime.env("TABLE_NAME")))
+    changes = os.environ.get("CHANGES_TABLE")
+    store = VersionStore(runtime.table(runtime.env("TABLE_NAME")),
+                         changes_table=runtime.table(changes) if changes else None)
     sinks = Sinks(runtime.client("sns"), os.environ.get("TOPIC_ARN"),
                   runtime.client("sqs"), os.environ.get("INGEST_QUEUE_URL"))
     outcomes = []

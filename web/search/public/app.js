@@ -7,7 +7,7 @@ const STRINGS = {
     failed: '检索失败：', hint: '输入问题后按“检索”，结果来自 Bedrock 知识库的 Retrieve 接口',
     meta: (n) => `<b>${n}</b> 个分块 · 按相关度排序`, published: '发布', crawled: '采集',
     noMatch: '没有匹配的分块。试试放宽过滤条件。', noFilter: '（无过滤，检索全部当前文档）',
-    langLabel: '语言' },
+    langLabel: '语言', tabSearch: '检索', tabLife: '文档生命周期', history: '版本历史' },
   en: { title: 'crawl2rag knowledge base search', heading: 'Knowledge base search', search: 'Search', agency: 'Agency',
     category: 'Category', since: 'Published on or after', current: 'Current versions only', return: 'Return',
     filterHead: 'RETRIEVE FILTER', chunks: 'chunks returned', took: 'time', all: 'All', kb: 'Bedrock managed KB',
@@ -16,7 +16,7 @@ const STRINGS = {
     failed: 'Search failed: ', hint: 'Type a question and press Search. Results come from the Retrieve API of the Bedrock knowledge base',
     meta: (n) => `<b>${n}</b> chunks · by relevance`, published: 'published', crawled: 'crawled',
     noMatch: 'No matching chunks. Try wider filters.', noFilter: '(no filter: all current documents)',
-    langLabel: 'Language' },
+    langLabel: 'Language', tabSearch: 'Search', tabLife: 'Document lifecycle', history: 'Version history' },
 };
 function storedLang() {
   try { return localStorage.getItem('crawl2rag-lang'); } catch { return null; }
@@ -137,7 +137,8 @@ function render() {
       ].filter(Boolean).join('');
       return `<article class="card" style="opacity:${op};transform:translateY(${(1 - op) * 14}px)">
         <div class="top"><span class="rank">${i + 1}</span><span class="title">${esc(x.title || '')}</span>
-          <span class="score"><i><b style="width:${Math.round(100 * (x.score || 0) / top)}%"></b></i>${(x.score ?? 0).toFixed(3)}</span></div>
+          <span class="score"><i><b style="width:${Math.round(100 * (x.score || 0) / top)}%"></b></i>${(x.score ?? 0).toFixed(3)}</span>
+          ${S.info.lifecycle && x.doc_key ? `<button type="button" class="hist" data-doc="${esc(x.doc_key)}">${T.history}</button>` : ''}</div>
         <div class="tags">${tags}</div>
         <div class="snip">${highlight(snippet(x.text, S.query), S.query)}</div>
         <div class="src">${esc(x.source_url || x.uri || '')}<span>${x.crawl_date ? T.crawled + ' ' + ymd(x.crawl_date) : ''}</span></div>
@@ -176,6 +177,7 @@ function applyLang(lang) {
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
   render();
+  if (typeof window.onLangChange === 'function') window.onLangChange();
 }
 function chooseLang(lang) {
   try { localStorage.setItem('crawl2rag-lang', normalizeLang(lang)); } catch { /* private mode */ }
@@ -218,7 +220,10 @@ function live() {
   });
   $('f-current').addEventListener('click', () => { S.filters.current_only = !S.filters.current_only; render(); if (S.response) search(); });
   $('since').addEventListener('change', () => { S.filters.since = $('since').value; if (S.response) search(); });
-  fetch('/api/info').then((r) => r.json()).then((info) => { S.info = info; render(); }).catch(() => {});
+  fetch('/api/info').then((r) => r.json()).then((info) => {
+    S.info = info; render();
+    if (typeof window.onInfo === 'function') window.onInfo(info);
+  }).catch(() => {});
   render();
 }
 

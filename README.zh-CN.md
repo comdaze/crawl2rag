@@ -30,6 +30,33 @@
 - **提交顺序**：先写 S3（新版本、把旧版本复制到 archive/ 再从 kb/ 删除），最后写 DynamoDB 事务（带条件）。中途失败重试时会幂等地重做。
 - **摄取去抖**：每个变更只往 ingest 队列发一条小消息；ingest Lambda 用 5 分钟批窗口合并，一次爬取只触发一次 `StartIngestionJob`。已有任务在跑时整批失败，等可见性超时后重试。
 
+## 文档生命周期与版本
+
+每个采集到的页面是一个文档（`doc_key` = 站点 id + 规范化 URL 的 slug），正文每变化一次就产生一个新版本。状态迁移由 `process` 决定（`src/crawl2rag/versioning.py`）：
+
+| 发生了什么 | 结果 | 变更日志事件 |
+|---|---|---|
+| 第一次采集到这个页面 | v1，`current` | `created`（新增） |
+| 归一化后的正文没变（SHA-256） | 什么都不做：不产生新版本，也不重新 embedding | — |
+| 正文变了 | 新版本 `current`；旧版本改为 `superseded`，移到 `archive/` | `updated`（更新） |
+| 页面消失（Firecrawl 报告 `removed`），或站点从清单删除 / 改为 licensed（`reconcile.py --apply`） | `withdrawn`，移到 `archive/` | `withdrawn`（撤回） |
+| 撤回的页面又出现 | 新版本 `current` | `reappeared`（重新出现） |
+
+存在哪里：
+
+- **`versions` 表**（DynamoDB）：每个版本一条，记录状态、内容哈希、采集日期、来源 URL、`supersedes` / `superseded_by`、`archived_key`，以及创建和退役的时间与原因（`created_at`、`reason`、`status_changed_at`、`retire_reason`），还有标题和采集器。
+- **变更日志表**（DynamoDB，分区键是 UTC 日期）：每个事件一条，只追加，和版本变化写在同一个事务里。版本条目在退役时会被原地更新，变更日志保留每一次事件。
+- **S3**：`kb/` 只放每个文档的当前版本（知识库的数据源），`archive/` 放每个旧版本和它的 sidecar；桶开了版本控制。
+- **知识库**：每个分块都带 `status`、`kb_version`、`doc_key` 元数据。
+- **SNS**：每次状态变化发一条消息，带 `status`、`site_id`、`priority` 属性，可以按属性过滤订阅。
+
+怎么查看：
+
+- **检索页的“文档生命周期”页签**（`web/search/`，见下文）：各状态的文档数，最近 7 / 30 / 90 天的变更（可按站点和事件筛选），以及每个站点的统计表。
+- **版本历史**（从检索结果或变更记录打开）：每个版本的时间线，包括何时、为何创建、被替代或撤回，并可对任意两个版本做逐行对比，正文从 `kb/` 和 `archive/` 读取。
+
+变更日志之前写入的版本没有时间和原因。`python scripts/backfill_lifecycle.py --apply` 会根据它们 `kb/` 和 `archive/` 对象的 S3 版本历史补上时间，并补写变更日志；旧版本被撤回的原因当时没有记录，显示为“未记录”。归档副本已被删除的版本（`reconcile.py --delete`）保留历史，但无法对比正文。
+
 ## 采集器路由
 
 | 条件（按顺序判断） | 采集器 | 说明 |
@@ -138,13 +165,14 @@ rt.retrieve(
 
 ### 4. 在 AWS Amplify 上托管检索页（可选）
 
-`web/search/` 是一个知识库检索页：静态页面（`public/`）加一个 Node.js API（`server.mjs`），API 调用 Retrieve，并从 `kb/` 的 sidecar 读取筛选项（机构、类别）。它托管在 AWS Amplify Gen 3 上，用 Node.js adapter（`/api/*` 交给服务端，其余是静态文件），访问前要通过 IAM Identity Center 登录。浏览器拿不到 AWS 凭证：服务端用的 IAM 角色只能对这个知识库调用 Retrieve、读取 `kb/`。
+`web/search/` 是一个知识库检索页：静态页面（`public/`）加一个 Node.js API（`server.mjs`），API 调用 Retrieve，并从 `kb/` 的 sidecar 读取筛选项（机构、类别）。“文档生命周期”页签和版本历史读取 `versions` 表、变更日志表和 `archive/` 前缀（见[文档生命周期与版本](#文档生命周期与版本)）。它托管在 AWS Amplify Gen 3 上，用 Node.js adapter（`/api/*` 交给服务端，其余是静态文件），访问前要通过 IAM Identity Center 登录。浏览器拿不到 AWS 凭证：服务端用的 IAM 角色只能对这个知识库调用 Retrieve，读取 `kb/` 和 `archive/`，查询这两张表（为各站点统计扫描 `versions` 表）。
 
 先在本地运行（Node.js 22 或更高，使用你自己的 AWS 凭证，监听 127.0.0.1:8765）：
 
 ```bash
 cd web/search && npm ci
-printf 'KB_ID=%s\nKB_BUCKET=%s\nKB_REGION=%s\nAWS_PROFILE=%s\n' "$KB_ID" "$BUCKET_NAME" us-east-1 <profile> > .env.local
+printf 'KB_ID=%s\nKB_BUCKET=%s\nKB_REGION=%s\nVERSIONS_TABLE=%s\nCHANGES_TABLE=%s\nAWS_PROFILE=%s\n' \
+  "$KB_ID" "$BUCKET_NAME" us-east-1 "$TABLE_NAME" "$CHANGES_TABLE_NAME" <profile> > .env.local
 npm run dev
 ```
 
@@ -156,7 +184,8 @@ APP=crawl2rag-search ACCOUNT_ID=123456789012 REGION=us-east-1
 for ENV in preview production; do
   for f in trust-policy permissions-policy; do
     sed -e "s/__ACCOUNT_ID__/${ACCOUNT_ID}/g" -e "s/__REGION__/${REGION}/g" -e "s/__APP__/${APP}/g" \
-        -e "s/__ENV__/${ENV}/g" -e "s/__KB_ID__/${KB_ID}/g" -e "s/__BUCKET__/${BUCKET_NAME}/g" iam/${f}.json > /tmp/${f}-${ENV}.json
+        -e "s/__ENV__/${ENV}/g" -e "s/__KB_ID__/${KB_ID}/g" -e "s/__BUCKET__/${BUCKET_NAME}/g" \
+        -e "s/__VERSIONS_TABLE__/${TABLE_NAME}/g" -e "s/__CHANGES_TABLE__/${CHANGES_TABLE_NAME}/g" iam/${f}.json > /tmp/${f}-${ENV}.json
   done
   aws iam create-role --role-name ${APP}-${ENV}-amplify --assume-role-policy-document file:///tmp/trust-policy-${ENV}.json
   aws iam put-role-policy --role-name ${APP}-${ENV}-amplify --policy-name ${APP} --policy-document file:///tmp/permissions-policy-${ENV}.json
@@ -166,8 +195,11 @@ for ENV in preview production; do
   aws amplifygen3 env edit --env ${ENV} --role-arn arn:aws:iam::${ACCOUNT_ID}:role/${APP}-${ENV}-amplify
 done
 aws amplifygen3 integration connect custom --name crawl2rag_kb --arn arn:aws:bedrock:${REGION}:${ACCOUNT_ID}:knowledge-base/${KB_ID} \
-  --integ-env-var KB_ID=${KB_ID} --integ-env-var KB_BUCKET=${BUCKET_NAME} --integ-env-var KB_REGION=${REGION} -e preview -e production
+  --integ-env-var KB_ID=${KB_ID} --integ-env-var KB_BUCKET=${BUCKET_NAME} --integ-env-var KB_REGION=${REGION} \
+  --integ-env-var VERSIONS_TABLE=${TABLE_NAME} --integ-env-var CHANGES_TABLE=${CHANGES_TABLE_NAME} -e preview -e production
 ```
+
+运行 `scripts/create_kb.py` 后，`.env` 里有 `TABLE_NAME` 和 `CHANGES_TABLE_NAME`。没有 `VERSIONS_TABLE` 和 `CHANGES_TABLE` 时页面不显示生命周期页签。加这个页签之前创建的应用需要补两个变量和新的权限语句：对每个环境重新运行上面的 `sed` 和 `put-role-policy`，再运行 `aws amplifygen3 integ edit --name crawl2rag_kb --integ-env-var VERSIONS_TABLE=${TABLE_NAME} --integ-env-var CHANGES_TABLE=${CHANGES_TABLE_NAME}`，然后部署。变量在每个环境下一次部署时生效。
 
 然后用 IAM Identity Center 给环境加登录，再部署：
 
@@ -237,6 +269,7 @@ JSON 抽取每页会额外消耗 Firecrawl credits；如需关闭，把 submit L
 | `scripts/apply_static_metadata.py SITES [--apply]` | 把站点清单的 `static_metadata` 写回当前版本的 kb/ sidecar（正文没变的文档不会重新处理）。默认只报告，有差异时 exit 1 |
 | `scripts/build_collector_image.py` | 在 CodeBuild（arm64）里构建 Crawl4AI 镜像并推送到 ECR |
 | `scripts/compare_collectors.py` | 在同一批页面上对比 Crawl4AI 和 Firecrawl 的输出 |
+| `scripts/backfill_lifecycle.py [--apply]` | 根据 S3 版本历史，给变更日志之前写入的版本补上时间、原因和变更日志。默认只报告，有缺失时 exit 1；可以重复运行 |
 | `scripts/draw_architecture.py [ICON_DIR]` | 用官方 AWS 架构图标重新生成中英文架构图（`docs/architecture.zh-CN.*` 和 `docs/architecture.*`，SVG + PNG）；不给图标目录时自动下载固定版本，PNG 需要 Google Chrome |
 
 脚本从环境变量或被 git 忽略的 `.env` 读取配置（见 `.env.example`）。
@@ -264,6 +297,7 @@ Lambda 依赖：修改 `requirements-lambda.in`，再用该文件开头的命令
 - webhook 在密钥未设置、仍是部署时的占位值 `REPLACE_ME` 或短于 16 个字符时拒绝所有请求（返回 503 并记录错误），所以部署后到写入真实密钥之前，没人能用公开的占位值签名。之后每个请求都先校验 HMAC 签名，再校验 `site_id` 在清单中、页面 URL 属于该站点域名，然后才写入 S3。签名校验失败的日志带来源 IP 和请求 ID。
 - 写入和发布两道检查：`access: licensed` 的站点在所有写入路径（webhook、单页抓取、Crawl4AI 命令行）都被拒绝；`process` 只发布清单中公开站点的 `raw/` 对象。
 - `static_metadata` 不能设置流水线字段（`status`、`access`、`site_id` 等），配置校验会报错，`apply_static_metadata.py` 也会跳过这些字段。
+- 变更日志对流水线来说只能追加：`process` 只有 `PutItem` 权限，每条都带“条目不存在”的条件，所以无法通过 Lambda 改写版本历史。
 - 密钥只放在 Secrets Manager（Firecrawl key、webhook secret）或被忽略的 `.env`；代码和日志里不出现密钥。
 - Lambda 依赖在 `requirements-lambda.txt` 里锁定版本和哈希（由 `requirements-lambda.in` 生成，命令见该文件），pip 以哈希校验模式安装，不接受其他来源的文件。
 - 知识库服务角色：`create_kb.py` 每次运行都会重新写入信任策略（只信任本账号的 Bedrock 知识库）和权限策略（`ListBucket` 限定 `kb/` 前缀，`GetObject` 只读 `kb/*`）。

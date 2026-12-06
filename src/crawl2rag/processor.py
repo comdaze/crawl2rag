@@ -151,6 +151,8 @@ def process_raw(
         crawl_date=int(attrs.get("crawl_date") or 0),
         kb_key=layout.kb_key(key, plan.new_version),
         supersedes=latest.version if plan.retire else None,
+        title=attrs.get("title") or None,
+        collector=attrs.get("collector") or None,
     )
     kb_attrs = {k: v for k, v in attrs.items() if k not in _RAW_ONLY}
     kb_attrs.update(
@@ -171,7 +173,7 @@ def process_raw(
     for version, status in plan.retire:
         archive_version(s3, bucket, key, version, status, new.version)
 
-    store.commit(plan, new, key)
+    store.commit(plan, new, key, _detail(new, attrs))
 
     _notify(sinks, new, str(latest.status) if latest else None, attrs)
     for version, status in plan.retire:
@@ -181,12 +183,18 @@ def process_raw(
     return Outcome(key, "create", plan.reason, new.version, str(new.status))
 
 
+def _detail(record: VersionRecord, attrs: dict[str, Any]) -> dict[str, Any]:
+    """What the change log shows about the document besides its versions."""
+    return {"title": attrs.get("title") or record.title, "source_url": record.source_url or attrs.get("source_url"),
+            "collector": attrs.get("collector") or record.collector}
+
+
 def _withdraw(
     s3: Any, bucket: str, key: str, latest: VersionRecord, plan: Plan, store: VersionStore, sinks: Sinks,
     attrs: dict[str, Any],
 ) -> Outcome:
     archive_version(s3, bucket, key, latest.version, Status.WITHDRAWN)
-    store.commit(plan, None, key)
+    store.commit(plan, None, key, _detail(latest, attrs))
     _notify(sinks, VersionRecord(**{**latest.__dict__, "status": Status.WITHDRAWN}), str(latest.status), attrs)
     _nudge_ingest(sinks, key)
     return Outcome(key, "withdraw", plan.reason, latest.version, str(Status.WITHDRAWN))

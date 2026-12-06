@@ -97,3 +97,9 @@ def test_apply_static_metadata_skips_pipeline_attributes(loaded, sites, schema):
     _, before = _kb_attrs(loaded, site.id)
     assert apply_static_metadata(changed, loaded["s3"], BUCKET, schema, apply=True) == []
     assert _kb_attrs(loaded, site.id)[1] == before
+
+
+def test_reconcile_logs_the_withdrawal(loaded, sites):
+    reconcile(_without(sites, "example-news"), loaded["store"], loaded["s3"], BUCKET, apply=True)
+    events = [i for i in loaded["changes"].scan()["Items"] if i["event"] == "withdrawn"]
+    assert [(i["site_id"], i["reason"]) for i in events] == [("example-news", "site removed from list")]

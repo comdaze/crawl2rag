@@ -143,6 +143,7 @@ def main() -> None:
     outputs = stack_outputs(session.client("cloudformation"), args.stack)
     bucket = outputs["BucketName"]
     save_env({"AWS_DEFAULT_REGION": region, "BUCKET_NAME": bucket, "TABLE_NAME": outputs["TableName"],
+              "CHANGES_TABLE_NAME": outputs.get("ChangesTableName", ""),
               "TOPIC_ARN": outputs["TopicArn"], "WEBHOOK_URL": outputs["WebhookUrl"],
               "FIRECRAWL_SECRET_ARN": outputs["FirecrawlSecretArn"], "SITE_DLQ_URL": outputs["SiteDLQUrl"],
               "SCHEDULER_FUNCTION": outputs.get("SchedulerFunctionName", "")})

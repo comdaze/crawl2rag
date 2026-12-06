@@ -4,7 +4,10 @@
     {
       "Sid": "PushLogs",
       "Effect": "Allow",
-      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
       "Resource": [
         "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/aws/amplifygen3/__APP__/build:log-stream:*",
         "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/aws/amplifygen3/__APP__/__ENV__/runtime-logs.local:log-stream:*"
@@ -22,7 +25,10 @@
     {
       "Sid": "CacheInvalidation",
       "Effect": "Allow",
-      "Action": ["amplifygen3:StartCacheRevalidation", "amplifygen3:ResetCache"],
+      "Action": [
+        "amplifygen3:StartCacheRevalidation",
+        "amplifygen3:ResetCache"
+      ],
       "Resource": "arn:aws:amplifygen3:__REGION__:__ACCOUNT_ID__:app/__APP__/environment/__ENV__/deployment/*"
     },
     {
@@ -36,13 +42,41 @@
       "Effect": "Allow",
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::__BUCKET__",
-      "Condition": { "StringLike": { "s3:prefix": ["kb/", "kb/*"] } }
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "kb/",
+            "kb/*"
+          ]
+        }
+      }
     },
     {
       "Sid": "ReadKbObjects",
       "Effect": "Allow",
       "Action": "s3:GetObject",
       "Resource": "arn:aws:s3:::__BUCKET__/kb/*"
+    },
+    {
+      "Sid": "ReadArchiveObjects",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::__BUCKET__/archive/*"
+    },
+    {
+      "Sid": "QueryLifecycleTables",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": [
+        "arn:aws:dynamodb:__REGION__:__ACCOUNT_ID__:table/__VERSIONS_TABLE__",
+        "arn:aws:dynamodb:__REGION__:__ACCOUNT_ID__:table/__CHANGES_TABLE__"
+      ]
+    },
+    {
+      "Sid": "ScanVersionsForSummary",
+      "Effect": "Allow",
+      "Action": "dynamodb:Scan",
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT_ID__:table/__VERSIONS_TABLE__"
     }
   ]
 }

@@ -1,3 +1,4 @@
+import json
 import pathlib
 
 import pytest
@@ -123,3 +124,16 @@ def test_webhook_stage_has_access_logs(template):
         "AccessLogSettings": Match.object_like({"DestinationArn": Match.any_value(),
                                                 "Format": Match.string_like_regexp("sourceIp")}),
     })
+
+
+def test_change_log_table_is_append_only_for_process(template):
+    template.has_resource_properties("AWS::DynamoDB::GlobalTable", {
+        "KeySchema": [{"AttributeName": "day", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+    })
+    template.has_resource_properties("AWS::Lambda::Function", {
+        "Handler": "crawl2rag.handlers.process.handler",
+        "Environment": {"Variables": Match.object_like({"CHANGES_TABLE": Match.any_value()})},
+    })
+    policies = json.dumps(template.find_resources("AWS::IAM::Policy"))
+    assert '"dynamodb:PutItem"' in policies
+    template.has_output("ChangesTableName", {})

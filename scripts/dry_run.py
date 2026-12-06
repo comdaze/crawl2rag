@@ -27,7 +27,7 @@ from crawl2rag.handlers.scheduler import due_messages  # noqa: E402
 from crawl2rag.processor import Sinks, process_raw  # noqa: E402
 from crawl2rag.reconcile import reconcile  # noqa: E402
 from crawl2rag.storage import RawWriter  # noqa: E402
-from crawl2rag.versioning import TABLE_DEFINITION, VersionStore  # noqa: E402
+from crawl2rag.versioning import CHANGES_TABLE_DEFINITION, TABLE_DEFINITION, VersionStore  # noqa: E402
 
 BUCKET = "my-bucket"
 REGION = "us-east-1"
@@ -62,7 +62,8 @@ def main() -> None:
         s3.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
         ddb = boto3.resource("dynamodb", region_name=REGION)
         table = ddb.create_table(TableName="versions", **TABLE_DEFINITION)
-        store = VersionStore(table)
+        changes = ddb.create_table(TableName="changes", **CHANGES_TABLE_DEFINITION)
+        store = VersionStore(table, changes_table=changes)
         sns = boto3.client("sns", region_name=REGION)
         topic = sns.create_topic(Name="changes")["TopicArn"]
         sqs = boto3.client("sqs", region_name=REGION)
@@ -79,6 +80,8 @@ def main() -> None:
 
         statuses = Counter(i["status"] for i in table.scan()["Items"])
         print(f"\nversions table: {dict(statuses)}")
+        events = Counter(i["event"] for i in changes.scan()["Items"])
+        print(f"change log: {dict(events)}")
         kb_keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=layout.KB_PREFIX)["Contents"])
         archive = s3.list_objects_v2(Bucket=BUCKET, Prefix=layout.ARCHIVE_PREFIX).get("KeyCount", 0)
         live = statuses.get("current", 0) + statuses.get("draft", 0)
